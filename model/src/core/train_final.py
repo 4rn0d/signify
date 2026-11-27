@@ -5,8 +5,20 @@ role est d'estimer, pas de produire un modele. L'estimation faite, on
 reentraine sur l'ensemble des donnees — garder un fold de cote ne servirait
 qu'a repeter une mesure deja obtenue, en se privant de 20% des exemples.
 
-La configuration est celle mesuree a 0.7413 +- 0.0380 en validation croisee
-par signeur, soit 37x le hasard :
+Par defaut, la recette TCN d ASL Citizen, mesuree a 0.8864 +- 0.0102 en
+validation croisee par signeur (models/aslc_kfold_tcn_xla_5fold.json,
+docs/ASL_CITIZEN.md section 9) :
+
+  --cell tcn --units 128 --readout attention --tcn-norm batch
+  --tcn-spatial-dropout --phonology 0.3 --phonology-pretrain
+  --pretrain-epochs 150 --pretrain-batch 128 --pretrain-scaling adam
+  --fast-prep --epochs 40, sans --deterministic (XLA)
+
+Les tetes phonologiques ne servent qu a l entrainement : les fichiers
+sauvegardes ne rendent que le signe, comme ceux du GRU.
+
+Historique : le modele WLASL livre suivait la configuration mesuree a
+0.7413 +- 0.0380 en validation croisee par signeur, soit 37x le hasard :
 
   --features-dir data/wlasl/features_rtm_all   RTMPose en mode BRUT
   --variants dominant        une variante de signe par glose (+5.6)
@@ -46,6 +58,7 @@ un chiffre sans signification (0.815 contre 0.37 reels, mesure plus tot).
 
 import argparse
 import collections
+import concurrent.futures
 import datetime
 import json
 import os
@@ -57,18 +70,31 @@ import tensorflow as tf
 
 from train_kfold import (
     MAX_LEN,
+    PHONOLOGY,
     Layout,
     add_handshape,
+    add_phonology_heads,
     add_rich_features,
     augment_batch,
+    augment_batch_fast,
+    bn_probes,
     build_model,
+    cached_sequences,
     drop_z_indices,
     gate_hands,
     compute_device,
     load_sequences,
     pad_sequence,
+    phonology_table,
+    recalibrate_bn,
+    restore_bn,
+    sign_accuracy,
     top_glosses,
 )
+
+# Comme train_kfold : 16 morceaux fixes, le nombre de fils ne change que la
+# vitesse, pas les tirages.
+PREP_CHUNKS = 16
 
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -81,7 +107,12 @@ META_PATH = os.path.join(MODELS_DIR, "wlasl", "wlasl_gru.meta.json")
 # Citer wlasl_kfold_shape8 (0.5998) serait pire : c est l opposition SANS la
 # pile, donc une sous-estimation d environ 8 points.
 KFOLD_PATH = os.path.join(MODELS_DIR, "wlasl", "wlasl_kfold_best_4folds.json")
-ASLC_KFOLD_PATH = os.path.join(MODELS_DIR, "aslc_kfold_baseline.json")
+# La recette TCN (section 9 de docs/ASL_CITIZEN.md), relancee avec
+# --bn-recalibration : le meme run note chaque epoch telle quelle (0.8878) et
+# BatchNorm remesuree (0.8889), donc il sert de reference avec ou sans. Le
+# premier run de la recette, 0.8864, est aslc_kfold_tcn_xla_5fold.json ; le
+# GRU de reference, 0.8610, aslc_kfold_baseline.json : --kfold pour les citer.
+ASLC_KFOLD_PATH = os.path.join(MODELS_DIR, "aslc_kfold_tcn_recal.json")
 KFOLD_CAVEAT = (
     "mesure sur 4 des 5 folds, au MEME pre-entrainement que ce modele "
     "(300 gloses, 120 epochs) mais a 3 graines au lieu de 5. Le fold 5 a ete "
@@ -147,24 +178,26 @@ def dataset_of(features_dir):
     return "aslc" if "asl_citizen" in os.path.normpath(features_dir) else "wlasl"
 
 
-def model_path(seed_index, extractor="rtmpose", snapshot=None, dataset="wlasl"):
-    """Un nom par jeu de donnees, par extracteur, par graine et par instantane.
+def model_path(seed_index, extractor="rtmpose", snapshot=None, dataset="wlasl",
+               cell="gru"):
+    """Un nom par jeu de donnees, architecture, extracteur, graine et instantane.
 
     Les configurations ecrivaient au MEME chemin, et comme *.keras est ignore
     par git, entrainer l une ecrasait definitivement les poids de l autre.
     C est arrive une fois entre extracteurs ; sans le prefixe de jeu de
     donnees, le premier entrainement sur ASL Citizen aurait efface les 25
-    modeles WLASL que la demo sert.
+    modeles WLASL que la demo sert. L architecture en fait partie : le
+    premier TCN aurait ecrase le GRU que le serveur de l app sert.
     """
     suffix = "" if extractor == "mediapipe" else f"_{extractor}"
     mark = "" if snapshot is None else f"_k{snapshot}"
     return os.path.join(dataset_dir(dataset),
-                        f"{dataset}_gru{suffix}_s{seed_index}{mark}.keras")
+                        f"{dataset}_{cell}{suffix}_s{seed_index}{mark}.keras")
 
 
-def meta_path(extractor="rtmpose", dataset="wlasl"):
+def meta_path(extractor="rtmpose", dataset="wlasl", cell="gru"):
     suffix = "" if extractor == "mediapipe" else f"_{extractor}"
-    return os.path.join(dataset_dir(dataset), f"{dataset}_gru{suffix}.meta.json")
+    return os.path.join(dataset_dir(dataset), f"{dataset}_{cell}{suffix}.meta.json")
 
 
 def dataset_dir(dataset):
@@ -192,7 +225,8 @@ def snapshot_epochs(total, count):
 
 
 def train_one(seed, features, labels, num_classes, args, pretrain=None,
-              keep_columns=None, layout=None, on_snapshot=None):
+              keep_columns=None, layout=None, on_snapshot=None,
+              phonology=None):
     """features arrive en colonnes BRUTES (104 + queue), deja filtrees.
 
     Le retrait de la profondeur se fait JUSTE avant le modele : mirror(),
@@ -203,9 +237,21 @@ def train_one(seed, features, labels, num_classes, args, pretrain=None,
 
     on_snapshot(index, model) est appele aux epochs rendues par
     snapshot_epochs ; c est l appelant qui decide quoi en faire.
+
+    phonology : (tailles des composantes, etiquettes de la cible, etiquettes
+    de l echafaudage), ou None. Les tetes s entrainent avec le modele et
+    passent du pre-entrainement a l affinage, mais `model`, celui qu on
+    sauvegarde, ne rend que le signe.
+
+    Memes accelerations que train_kfold (docs/ASL_CITIZEN.md section 10) :
+    XLA des que --deterministic est absent, lot du pre-entrainement et Adam
+    adapte par la regle de Malladi, preparation en morceaux sur plusieurs
+    fils, et chaque epoch preparee pendant que le GPU entraine la precedente.
     """
     tf.keras.utils.set_random_seed(seed)
     rng = np.random.default_rng(seed)
+    pool = (concurrent.futures.ThreadPoolExecutor(max_workers=args.prep_threads)
+            if args.fast_prep else None)
 
     width = 26 if args.handshape_full else 8
 
@@ -237,29 +283,86 @@ def train_one(seed, features, labels, num_classes, args, pretrain=None,
                    + (23 if args.rich else 0)
                    + (width if (args.handshape or args.handshape_full) else 0))
 
+    def epochs(x, y, count, classes, extra=None):
+        """Les `count` epochs : melange, augmentation, colonnes du modele.
+
+        Comme prepared_epochs dans train_kfold : avec --fast-prep, 16
+        morceaux prepares par plusieurs fils (augment_batch_fast, sans boucle
+        Python), une graine par morceau tiree de rng ; et l epoch suivante
+        est preparee pendant que le GPU entraine celle-ci.
+        """
+        def prepare():
+            order = rng.permutation(len(x))
+            if args.fast_prep:
+                seeds = rng.integers(0, 2 ** 63, size=PREP_CHUNKS)
+                parts = np.array_split(order, PREP_CHUNKS)
+
+                def piece(i):
+                    return to_model(augment_batch_fast(
+                        x[parts[i]], np.random.default_rng(seeds[i]), layout))
+
+                batch = np.concatenate(list(pool.map(piece, range(PREP_CHUNKS))))
+            else:
+                batch = to_model(augment_batch(x[order], rng, layout))
+            target = y[order]
+            if args.label_smoothing > 0:
+                target = tf.keras.utils.to_categorical(target, classes)
+            if extra is not None:
+                target = [target] + [labels_[order] for labels_ in extra]
+            return batch, target
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ahead:
+            pending = ahead.submit(prepare) if count else None
+            for index in range(count):
+                ready = pending.result()
+                pending = ahead.submit(prepare) if index + 1 < count else None
+                yield ready
+
     # raw_dim : les colonnes brutes, que le ST-GCN lit comme des articulations.
     raw_dim = len(keep_columns) if keep_columns is not None else features.shape[2]
+    options = dict(raw_dim=raw_dim, readout=args.readout, layer_norm=args.layer_norm,
+                   tcn_norm=args.tcn_norm, tcn_kernel=args.tcn_kernel,
+                   tcn_spatial_dropout=args.tcn_spatial_dropout,
+                   tcn_dropout_end=args.tcn_dropout_end)
     model = build_model(num_classes, args.units, feature_dim,
-                        args.cell, args.label_smoothing, args.project,
-                        raw_dim=raw_dim, readout=args.readout,
-                        layer_norm=args.layer_norm)
+                        args.cell, args.label_smoothing, args.project, **options)
+
+    sizes, target_phonology, pretrain_phonology = phonology or (None, None, None)
+    pretrained_heads = None
 
     if pretrain is not None:
         pre_x, pre_y, pre_classes = pretrain
         head = build_model(pre_classes, args.units, feature_dim,
-                           args.cell, args.label_smoothing, args.project,
-                           raw_dim=raw_dim, readout=args.readout,
-                           layer_norm=args.layer_norm)
+                           args.cell, args.label_smoothing, args.project, **options)
+        head_trainer, head_heads = head, []
+        if phonology is not None and args.phonology_pretrain:
+            head_trainer, head_heads = add_phonology_heads(
+                head, sizes, args.phonology, None, args.label_smoothing)
 
-        for index in range(args.pretrain_epochs):
-            order = rng.permutation(len(pre_x))
-            batch = to_model(augment_batch(pre_x[order], rng, layout))
-            target = pre_y[order]
-            if args.label_smoothing > 0:
-                target = tf.keras.utils.to_categorical(target, pre_classes)
-            history = head.fit(batch, target, batch_size=args.batch,
-                               epochs=1, verbose=0)
-            accuracy = history.history["accuracy"][0]
+        pretrain_batch = args.pretrain_batch or args.batch
+        if args.pretrain_scaling != "none":
+            # Regle de la racine carree (Malladi et al., NeurIPS 2022), comme
+            # train_kfold : taux x racine(k), 1-beta1 et 1-beta2 x k,
+            # epsilon / racine(k), k = lot du pre-entrainement / --batch.
+            k = pretrain_batch / args.batch
+            optimizer = head_trainer.optimizer
+            optimizer.learning_rate = float(optimizer.learning_rate) * k ** 0.5
+            if args.pretrain_scaling == "adam":
+                optimizer.beta_1 = 1 - k * (1 - optimizer.beta_1)
+                optimizer.beta_2 = 1 - k * (1 - optimizer.beta_2)
+                optimizer.epsilon = optimizer.epsilon / k ** 0.5
+            print(f"    Adam du pre-entrainement : lot {pretrain_batch}, taux "
+                  f"{float(optimizer.learning_rate):.2e}, beta1 {optimizer.beta_1:.3f}, "
+                  f"beta2 {optimizer.beta_2:.4f}, epsilon {optimizer.epsilon:.1e}",
+                  flush=True)
+
+        extra = (pretrain_phonology if phonology is not None
+                 and args.phonology_pretrain else None)
+        for index, (batch, target) in enumerate(
+                epochs(pre_x, pre_y, args.pretrain_epochs, pre_classes, extra)):
+            history = head_trainer.fit(batch, target, batch_size=pretrain_batch,
+                                       epochs=1, verbose=0)
+            accuracy = sign_accuracy(history)
             if (index + 1) % 10 == 0:
                 print(f"    pre-entrainement {index + 1}/"
                       f"{args.pretrain_epochs}  acc {accuracy:.3f}", flush=True)
@@ -279,39 +382,59 @@ def train_one(seed, features, labels, num_classes, args, pretrain=None,
         for target_layer, source_layer in zip(model.layers[:-1], head.layers[:-1]):
             if source_layer.get_weights():
                 target_layer.set_weights(source_layer.get_weights())
+        # Les tetes phonologiques ont les memes valeurs pour tous les signes :
+        # elles passent a l affinage, contrairement a la tete du signe.
+        pretrained_heads = [h.get_weights() for h in head_heads] or None
+
+    # On entraine `trainer` ; il partage ses couches avec `model`, qu on
+    # sauvegarde, et qui ne rend que le signe.
+    trainer = model
+    if phonology is not None:
+        trainer, heads = add_phonology_heads(model, sizes, args.phonology, None,
+                                             args.label_smoothing)
+        for head_layer, weights in zip(heads, pretrained_heads or []):
+            head_layer.set_weights(weights)
 
     marks = snapshot_epochs(args.epochs, args.snapshots)
+    # Vide sans BatchNorm (GRU, ou TCN sans --tcn-norm batch).
+    norms = bn_probes(model) if args.bn_recalibration else []
 
-    for epoch in range(args.epochs):
-        order = rng.permutation(len(features))
-        batch = to_model(augment_batch(features[order], rng, layout))
-        target = labels[order]
-        if args.label_smoothing > 0:
-            target = tf.keras.utils.to_categorical(target, num_classes)
-
-        history = model.fit(batch, target, batch_size=args.batch,
-                            epochs=1, verbose=0)
+    for epoch, (batch, target) in enumerate(
+            epochs(features, labels, args.epochs, num_classes, target_phonology)):
+        history = trainer.fit(batch, target, batch_size=args.batch,
+                              epochs=1, verbose=0)
 
         if (epoch + 1) in marks and on_snapshot is not None:
+            # Exactement la mesure du k-fold (--bn-recalibration) : les
+            # statistiques remesurees sur les clips augmentes de cette epoch,
+            # sans dropout, le temps de sauvegarder ; puis remises, pour que
+            # la suite de l entrainement soit celle d un run sans elles.
+            saved_stats = recalibrate_bn(norms, batch, args.batch) if norms else None
             on_snapshot(marks.index(epoch + 1), model, epoch + 1)
+            if saved_stats is not None:
+                restore_bn(norms, saved_stats)
 
-        if (epoch + 1) % 50 == 0 or epoch == args.epochs - 1:
+        if (epoch + 1) % 10 == 0 or epoch == args.epochs - 1:
             print(f"    epoch {epoch + 1}/{args.epochs}  "
-                  f"train_acc {history.history['accuracy'][0]:.3f}", flush=True)
+                  f"train_acc {sign_accuracy(history):.3f}", flush=True)
 
+    if pool is not None:
+        pool.shutdown()
     return model
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--epochs", type=int, default=150)
+    parser.add_argument("--epochs", type=int, default=40,
+                        help="affinage ; 40 comme le k-fold de la recette (le "
+                             "plateau est atteint vers 20)")
     parser.add_argument("--batch", type=int, default=32)
-    parser.add_argument("--units", type=int, default=96)
+    parser.add_argument("--units", type=int, default=128)
     parser.add_argument("--deterministic", action="store_true",
                         help="calcul reproductible au bit pres (GPU) ; sans "
                              "lui, --only-fold ne reproduit plus un fold "
                              "interrompu sur GPU")
-    parser.add_argument("--cell", default="gru",
+    parser.add_argument("--cell", default="tcn",
                         choices=("gru", "lstm", "stack", "tcn", "stgcn"),
                         help="architecture ; voir build_model dans train_kfold")
     parser.add_argument("--seed", type=int, default=0)
@@ -368,9 +491,9 @@ def main():
     parser.add_argument("--pretrain-vocab", type=int, default=400,
                         help="les N premiers signes, cible comprise : rangs "
                              "1 a 400 pour ASL Citizen")
-    parser.add_argument("--pretrain-epochs", type=int, default=60,
-                        help="60 pour la baseline ASL Citizen ; le modele WLASL "
-                             "livre en avait 120")
+    parser.add_argument("--pretrain-epochs", type=int, default=150,
+                        help="150 pour la recette TCN, 60 pour le GRU de "
+                             "reference ; le modele WLASL livre en avait 120")
     parser.add_argument("--gate-pretrain", action=argparse.BooleanOptionalAction,
                         default=True,
                         help="filtrer l echafaudage comme la cible. Oui pour la "
@@ -384,6 +507,33 @@ def main():
                              "ASL Citizen : l etat final y arrive apres ~18 "
                              "frames de repos et ne sort pas du hasard. Le "
                              "modele WLASL livre utilisait 'last'.")
+    parser.add_argument("--tcn-norm", default="batch", choices=("none", "batch"))
+    parser.add_argument("--tcn-kernel", type=int, default=3)
+    parser.add_argument("--tcn-spatial-dropout", action=argparse.BooleanOptionalAction,
+                        default=True)
+    parser.add_argument("--tcn-dropout-end", action="store_true")
+    parser.add_argument("--phonology", type=float, default=0.3, metavar="LAMBDA",
+                        help="poids des 6 tetes phonologiques ASL-LEX (0 = sans) ; "
+                             "entrainement seulement, absentes des fichiers")
+    parser.add_argument("--phonology-pretrain", action=argparse.BooleanOptionalAction,
+                        default=True, help="les tetes aussi au pre-entrainement")
+    parser.add_argument("--pretrain-batch", type=int, default=128,
+                        help="lot du pre-entrainement (0 = --batch)")
+    parser.add_argument("--pretrain-scaling", default="adam",
+                        choices=("none", "lr", "adam"),
+                        help="Adam adapte au lot du pre-entrainement (Malladi)")
+    parser.add_argument("--fast-prep", action=argparse.BooleanOptionalAction,
+                        default=True, help="preparation en 16 morceaux sur plusieurs fils")
+    parser.add_argument("--prep-threads", type=int, default=8)
+    parser.add_argument("--bn-recalibration", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="a chaque instantane, BatchNorm remesuree sans dropout "
+                             "sur les clips de l epoch avant la sauvegarde, puis "
+                             "remise pour la suite de l entrainement. +0.11 point "
+                             "sur 5 folds (4 sur 5, l autre a -0.01), quelques "
+                             "secondes, rien a l inference")
+    parser.add_argument("--no-load-cache", action="store_true",
+                        help="relire les fichiers de features au lieu du cache")
     parser.add_argument("--layer-norm", action="store_true",
                         help="LayerNormalization avant le GRU (voir "
                              "build_model) ; pas dans la baseline")
@@ -395,21 +545,29 @@ def main():
                              "l echafaudage n a pas besoin.")
     args = parser.parse_args()
     device = compute_device(args.deterministic)
-    print(f"calcul sur {device}")
+    print(f"calcul sur {device}"
+          f"{', deterministe (sans XLA)' if args.deterministic else ', XLA'}")
 
     gating = bool(args.gate or args.gate_inside or args.gate_conflict)
+    # Sans BatchNorm il n y a rien a remesurer : l option ne fait rien, et la
+    # fiche ne doit pas dire le contraire.
+    recalibrated = bool(args.bn_recalibration and args.cell == "tcn"
+                        and args.tcn_norm == "batch")
 
-    records = load_sequences(args.variants, args.features_dir,
-                             with_confidence=args.confidence,
-                             with_meta=gating)
+    records = cached_sequences(args.variants, args.features_dir,
+                               use_cache=not args.no_load_cache,
+                               with_confidence=args.confidence,
+                               with_meta=gating, with_tips=False)
 
     # Les 50 cibles viennent du dossier de reference, pas des 300 gloses
     # presentes ici : sinon on entrainerait sur un autre vocabulaire que
     # celui mesure, sans que rien ne le signale.
-    source = args.vocab_from or args.features_dir
     # Par rang ASL-LEX si les clips en portent un, sinon par nombre de clips.
-    target_glosses = top_glosses(
-        load_sequences(args.variants, source, metadata_only=True), args.vocab)
+    # Sans --vocab-from, les clips deja charges suffisent : relire tout le
+    # dossier pour ses seules metadonnees prenait une demi-minute.
+    reference = (load_sequences(args.variants, args.vocab_from, metadata_only=True)
+                 if args.vocab_from else records)
+    target_glosses = top_glosses(reference, args.vocab)
 
     glosses = sorted(target_glosses)
     index = {g: i for i, g in enumerate(glosses)}
@@ -489,9 +647,10 @@ def main():
         # variantes, et il couvre les 300 gloses du dossier, pas les 50
         # cibles. Meme dossier, donc memes colonnes et meme extracteur.
         chosen = args.pretrain_variants or args.variants
-        extra = load_sequences(chosen, args.features_dir,
-                               with_confidence=args.confidence,
-                               with_meta=gating)
+        extra = cached_sequences(chosen, args.features_dir,
+                                 use_cache=not args.no_load_cache,
+                                 with_confidence=args.confidence,
+                                 with_meta=gating, with_tips=False)
         wide = top_glosses(extra, args.pretrain_vocab)
         extra = [r for r in extra if r["gloss"] in wide]
         wide_index = {g: i for i, g in enumerate(sorted(wide))}
@@ -512,6 +671,34 @@ def main():
         )
         print(f"pre-entrainement : {len(extra)} sequences, {len(wide)} gloses, "
               f"variantes {chosen}, {args.pretrain_epochs} epochs")
+        print()
+
+    phonology = None
+    if args.phonology:
+        table = phonology_table(args.features_dir)
+        used = {r["gloss"] for r in selected}
+        if pretrain is not None:
+            used |= {r["gloss"] for r in extra}
+        absent = sorted(used - set(table))
+        if absent:
+            raise SystemExit(f"--phonology : {len(absent)} gloses absentes d ASL-LEX "
+                             f"({', '.join(absent[:5])}...)")
+        # Un vocabulaire par composante sur la cible ET l echafaudage : les
+        # tetes ont la meme taille aux deux phases, et passent de l une a
+        # l autre. Meme construction que train_kfold.
+        values = [sorted({table[g][k] for g in used} - {None})
+                  for k in range(len(PHONOLOGY))]
+
+        def encode(items):
+            return [np.array([values[k].index(table[r["gloss"]][k])
+                              if table[r["gloss"]][k] is not None else -1
+                              for r in items], dtype=np.int32)
+                    for k in range(len(PHONOLOGY))]
+
+        phonology = ([len(v) for v in values], encode(selected),
+                     encode(extra) if pretrain is not None else None)
+        print("phonologie (poids {}) : {}".format(args.phonology, ", ".join(
+            f"{c.split('.')[0]} {n}" for c, n in zip(PHONOLOGY, phonology[0]))))
         print()
 
     # L extracteur se deduisait du nom du dossier ("rtm" dedans) :
@@ -550,7 +737,15 @@ def main():
                 "gate_inside": args.gate_inside,
                 "gate_conflict": bool(args.gate_conflict),
                 "gate_soft": bool(args.gate_soft), "readout": args.readout,
-                "layer_norm": bool(args.layer_norm)}
+                "layer_norm": bool(args.layer_norm),
+                "tcn_norm": args.tcn_norm, "tcn_kernel": args.tcn_kernel,
+                "tcn_spatial_dropout": bool(args.tcn_spatial_dropout),
+                "tcn_dropout_end": bool(args.tcn_dropout_end),
+                "phonology": args.phonology or None,
+                "phonology_pretrain": bool(args.phonology_pretrain),
+                "pretrain_batch": args.pretrain_batch or args.batch,
+                "pretrain_scaling": args.pretrain_scaling,
+                "fast_prep": bool(args.fast_prep)}
         # Seulement ce que le k-fold enregistre : les anciens resultats WLASL
         # ne portent pas ces cles.
         differs = {k: (kfold[k], v) for k, v in mine.items()
@@ -561,19 +756,28 @@ def main():
                 + ", ".join(f"{k} {a!r} la-bas, {b!r} ici"
                             for k, (a, b) in differs.items())
                 + ". Passer les memes options, ou --kfold vers la bonne mesure.")
+        # Un modele recalibre doit citer le plateau recalibre : le k-fold doit
+        # l avoir mesure, et sur tous ses folds. Verifie AVANT l entrainement.
+        recalibrated_curves = kfold.get("curves_bn_recalibrated")
+        if recalibrated and (not recalibrated_curves
+                             or any(c is None for c in recalibrated_curves)):
+            raise SystemExit(
+                f"{kfold_path} n a pas mesure BatchNorm remesuree sur tous ses "
+                f"folds : --kfold vers un run --bn-recalibration, ou "
+                f"--no-bn-recalibration.")
 
     saved = []
     for seed_index in range(args.seeds):
         print(f"  graine {seed_index + 1}/{args.seeds}")
 
         def keep_snapshot(snapshot_index, model, epoch, _seed=seed_index):
-            path = model_path(_seed, extractor, snapshot_index, dataset)
+            path = model_path(_seed, extractor, snapshot_index, dataset, args.cell)
             model.save(path)
             saved.append((os.path.relpath(path, PROJECT_ROOT), epoch))
 
         train_one(args.seed + seed_index * 100, features, labels,
                   len(glosses), args, pretrain, keep_columns, layout,
-                  on_snapshot=keep_snapshot)
+                  on_snapshot=keep_snapshot, phonology=phonology)
 
     # Avant le garde-fou du dossier, la fiche citait TOUJOURS le k-fold
     # WLASL : un modele ASL Citizen serait parti en annoncant 0.7623, chiffre
@@ -584,11 +788,15 @@ def main():
         # et confondre les deux a deja produit un resultat de signe faux
         # (section 7.6).
         plateau = np.array(kfold["per_fold_plateau"])
+        if recalibrated:
+            # Meme fenetre que per_fold_plateau : les 30 dernieres epochs.
+            plateau = np.array([np.mean(c[-30:]) for c in kfold["curves_bn_recalibrated"]])
         expected = {
             "mean": round(float(plateau.mean()), 4),
             "std": round(float(plateau.std()), 4),
             "folds": kfold["folds"],
             "chance": round(1 / len(glosses), 4),
+            "bn_recalibrated": recalibrated,
             "measured_config": os.path.basename(kfold_path),
             "caveat": KFOLD_CAVEAT if kfold_path == KFOLD_PATH else None,
         }
@@ -605,6 +813,20 @@ def main():
         "cell": args.cell,
         "readout": args.readout,
         "layer_norm": bool(args.layer_norm),
+        "tcn_norm": args.tcn_norm if args.cell == "tcn" else None,
+        "tcn_kernel": args.tcn_kernel if args.cell == "tcn" else None,
+        "tcn_spatial_dropout": bool(args.tcn_spatial_dropout) if args.cell == "tcn" else None,
+        "tcn_dropout_end": bool(args.tcn_dropout_end) if args.cell == "tcn" else None,
+        # Entrainement seulement : les fichiers ne rendent que le signe.
+        "phonology": args.phonology or None,
+        "phonology_pretrain": bool(args.phonology_pretrain) if args.phonology else None,
+        "pretrain_batch": args.pretrain_batch or args.batch,
+        "pretrain_scaling": args.pretrain_scaling,
+        "fast_prep": bool(args.fast_prep),
+        # Statistiques des BatchNorm remesurees sans dropout a chaque
+        # instantane ; elles sont dans les fichiers, la demo n a rien a faire.
+        "bn_recalibration": recalibrated,
+        "deterministic": bool(args.deterministic),
         "device": device,
         "models": [path for path, _ in saved],
         "snapshot_epochs": [epoch for _, epoch in saved],
@@ -654,12 +876,12 @@ def main():
         ),
     }
 
-    with open(meta_path(extractor, dataset), "w", encoding="utf-8") as handle:
+    with open(meta_path(extractor, dataset, args.cell), "w", encoding="utf-8") as handle:
         json.dump(metadata, handle, ensure_ascii=False, indent=2)
 
     print()
     print(f"  {len(saved)} modeles sauvegardes")
-    print(f"  fiche : {meta_path(extractor, dataset)}")
+    print(f"  fiche : {meta_path(extractor, dataset, args.cell)}")
     if expected:
         print(f"  precision attendue (k-fold) : {expected['mean']:.4f} "
               f"+- {expected['std']:.4f}  (hasard {expected['chance']})")

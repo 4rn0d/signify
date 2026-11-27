@@ -27,7 +27,7 @@ CONFIG_KEYS = (
     "velocity", "no_z", "depth_proxy", "rich", "label_smoothing", "tta",
     "seeds", "pretrain_vocab", "pretrain_variants", "gate_pretrain",
     "pretrain_epochs", "shared_pretrain", "vocab", "confidence", "symmetry",
-    "handshape", "handshape_full", "gate", "gate_inside", "gate_conflict",
+    "handshape", "handshape_full", "face", "gate", "gate_inside", "gate_conflict",
     "gate_soft", "interpolate", "smooth", "tip_confidence", "max_per_class",
     "max_train_signers", "hand_dropout",
     # Un fold WLASL et des folds ASL Citizen partagent toute la configuration
@@ -41,6 +41,11 @@ CONFIG_KEYS = (
     "readout", "layer_norm", "clipnorm", "phonology", "phonology_pretrain",
     "tcn_norm", "tcn_kernel", "tcn_spatial_dropout", "tcn_dropout_end",
     "pretrain_batch", "pretrain_scaling", "fast_prep",
+    # Des specialistes autrement entraines ne tranchent pas pareil.
+    "pair_specialists", "pair_epochs", "pair_lr",
+    # Un autre taux d affinage est une autre recette.
+    "lr_schedule", "lr_floor", "lr_cycles", "lr_cycle_start", "batch", "batch_scaling",
+    "head_units", "head_dropout", "phonology_set",
 )
 
 
@@ -127,7 +132,9 @@ def main():
     # out_of_fold porte les predictions de chaque fold (matrice de confusion) ;
     # pretrain_curves la courbe de pre-entrainement de chaque fold.
     for field in ("per_fold", "per_fold_plateau", "curves", "by_seed_count",
-                  "out_of_fold", "pretrain_curves", "curves_bn_recalibrated"):
+                  "out_of_fold", "pretrain_curves", "curves_bn_recalibrated",
+                  "curves_specialists", "per_fold_plateau_specialists",
+                  "pair_reports", "per_fold_snapshot_ensemble"):
         # Un fold sans ce champ (un .partial.json n a ni predictions ni courbe
         # de pre-entrainement) garde sa place, vide : sauter l entree
         # decalerait toutes les suivantes vers le mauvais fold.
@@ -143,6 +150,12 @@ def main():
         else:
             merged.pop(field, None)
 
+    if merged.get("per_fold_snapshot_ensemble"):
+        values = [v for v in merged["per_fold_snapshot_ensemble"] if v is not None]
+        merged["snapshot_ensemble_mean"] = float(np.mean(values))
+    if merged.get("per_fold_plateau_specialists"):
+        values = [v for v in merged["per_fold_plateau_specialists"] if v is not None]
+        merged["plateau_mean_specialists"] = float(np.mean(values))
     plateau = np.array(merged["per_fold_plateau"], dtype=float)
     merged["plateau_mean"] = float(plateau.mean())
     merged["plateau_std"] = float(plateau.std())

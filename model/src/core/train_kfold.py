@@ -19,6 +19,7 @@ import argparse
 import collections
 import concurrent.futures
 import csv
+import gc
 import time
 import glob
 import hashlib
@@ -88,6 +89,7 @@ class Layout:
         self.left_flag = self.hand_block * 2
         self.right_flag = self.left_flag + 1
         self.pose_start = self.left_flag + 2
+        self.face_points = 0              # --face : points du visage apres la pose
 
     @classmethod
     def from_dim(cls, dim):
@@ -119,6 +121,22 @@ POSE_START = HAND_BLOCK * 2 + 2
 # POSE_KEYPOINTS = [nez, epauleG, epauleD, coudeG, coudeD, poignetG, poignetD,
 #                   hancheG, hancheD] -> paires gauche/droite a echanger.
 POSE_MIRROR_PAIRS = [(1, 2), (3, 4), (5, 6), (7, 8)]
+POSE_POINTS_BASE = 9
+
+# --face : 20 des 68 points du visage (disposition iBUG-68 de COCO-WholeBody,
+# extraits avec extract.py --face), symetriques deux a deux : machoire et
+# menton, sourcils, nez, coins des yeux, contour et centre de la bouche. Ils
+# sont ranges JUSTE APRES les 9 points de pose, avant la queue : pour le reste
+# du code ce sont des points de pose de plus (Layout.from_dim les deduit, le
+# miroir negate deja leur x), et la queue de confiance reste en fin de vecteur.
+FACE_SUBSET = (0, 4, 8, 12, 16, 19, 24, 27, 30, 33, 36, 39, 42, 45,
+               48, 51, 54, 57, 62, 66)
+# Paires gauche/droite (iBUG-68) ; les autres points sont sur l axe du visage.
+FACE_MIRROR_PAIRS = [(FACE_SUBSET.index(a), FACE_SUBSET.index(b))
+                     for a, b in ((0, 16), (4, 12), (19, 24), (36, 45), (39, 42), (48, 54))]
+# Cibles des distances doigt-visage : la ou les signes jumeaux different
+# (GOOD au menton, THANK-YOU a la bouche...).
+FACE_TARGETS = ((8,), (51, 57), (30,), (27,), (19, 24))   # menton, bouche, nez, yeux, sourcils
 
 
 _SEQUENCE_MEMO = {}
@@ -169,7 +187,8 @@ def cached_sequences(variants, features_dir, use_cache=True, **options):
 
 
 def load_sequences(variants="all", features_dir=None, metadata_only=False,
-                   with_confidence=False, with_meta=False, with_tips=False):
+                   with_confidence=False, with_meta=False, with_tips=False,
+                   with_face=False):
     """variants : 'all', 'dominant' (variante majoritaire seulement) ou
     'split' (chaque variante devient une classe a part).
 
@@ -215,6 +234,14 @@ def load_sequences(variants="all", features_dir=None, metadata_only=False,
             vector = None
         else:
             vector = pick(data["features"].astype(np.float32))
+            if with_face:
+                if "face" not in data.files:
+                    raise ValueError(
+                        f"{os.path.basename(path)} ne contient pas de visage : "
+                        f"--face demande une extraction faite avec extract.py --face.")
+                # Apres la pose, AVANT toute queue (voir FACE_SUBSET).
+                face = pick(data["face"].astype(np.float32))[:, list(FACE_SUBSET)]
+                vector = np.concatenate([vector, face.reshape(len(face), -1)], axis=1)
             if with_tips:
                 if "hand_point_scores" not in data.files:
                     raise ValueError(
@@ -380,8 +407,11 @@ def mirror(batch, layout=None):
     out[..., layout.left_flag] = out[..., layout.right_flag]
     out[..., layout.right_flag] = flags
 
-    # Echange des points de pose lateraux.
-    for a, b in POSE_MIRROR_PAIRS:
+    # Echange des points de pose lateraux, puis de ceux du visage (--face),
+    # ranges apres les 9 points de pose : l oeil gauche devient le droit.
+    face_pairs = [(POSE_POINTS_BASE + a, POSE_POINTS_BASE + b)
+                  for a, b in FACE_MIRROR_PAIRS] if layout.face_points else []
+    for a, b in POSE_MIRROR_PAIRS + face_pairs:
         ia = layout.pose_start + a * step
         ib = layout.pose_start + b * step
         tmp = out[..., ia:ia + step].copy()
@@ -996,6 +1026,33 @@ def add_symmetry(batch, layout=None):
     return np.concatenate([batch, extra], axis=-1)
 
 
+def add_face_features(batch, layout):
+    """20 distances bouts de doigts - visage (--face), en largeurs d epaules.
+
+    Pouce et index de chaque main, vers le menton, la bouche, le nez, l entre-
+    deux-yeux et les sourcils (FACE_TARGETS). A 1000 signes, la moitie des
+    erreurs sont entre signes qui ne different que par de tels details
+    d emplacement. Zero quand la main est absente, comme ses coordonnees.
+    """
+    step = layout.coords
+
+    def point(index):
+        start = layout.pose_start + index * step
+        return batch[..., start:start + 2]
+
+    targets = [np.mean([point(POSE_POINTS_BASE + FACE_SUBSET.index(k)) for k in group],
+                       axis=0) for group in FACE_TARGETS]
+    columns = []
+    for offset, flag in ((0, layout.left_flag), (layout.hand_block, layout.right_flag)):
+        present = batch[..., flag] > 0.5
+        for tip in (4, 8):                                  # pouce, index
+            start = offset + tip * step
+            finger = batch[..., start:start + 2]
+            for target in targets:
+                columns.append(np.where(present, np.linalg.norm(finger - target, axis=-1), 0.0))
+    return np.stack(columns, axis=-1).astype(np.float32)
+
+
 def add_rich_features(batch, layout=None):
     """Rend explicites les parametres linguistiques de l ASL.
 
@@ -1525,7 +1582,7 @@ PRETRAIN_CODE = (Layout, load_sequences, top_glosses, signer_folds, pad_sequence
                  drop_z_indices, add_depth_proxy, gate_hands, add_handshape,
                  add_symmetry, add_rich_features, skeleton_edges, skeleton_adjacency,
                  Columns, SkeletonNodes, GraphConv, AttentionPool, _classifier,
-                 build_tcn, build_stgcn, build_model, timebase)
+                 build_tcn, build_stgcn, build_model, timebase, add_face_features)
 
 # Options qui n agissent qu APRES le pre-entrainement : les changer reprend le
 # cache. Toute autre option le rend perime, y compris celles qui ne changent
@@ -1537,7 +1594,16 @@ FINE_TUNE_ONLY = {"bn_recalibration", "no_load_cache", "prep_threads", "epochs",
                   "no_prefetch",
                   # le poids des tetes phonologiques n agit qu a l affinage,
                   # sauf avec --phonology-pretrain (voir pretrain_fingerprint)
-                  "phonology"}
+                  "phonology",
+                  # les specialistes partent du modele DEJA affine
+                  "pair_specialists", "pair_epochs", "pair_lr",
+                  # ce qui est ecrit des resultats, pas ce qui est appris
+                  "oof_top_k",
+                  # le taux de l affinage, pas celui du pre-entrainement
+                  "lr_schedule", "lr_floor", "lr_cycles", "lr_cycle_start",
+                  "batch_scaling", "scale_from", "head_units", "head_dropout",
+                  # une mesure de plus, rien d appris
+                  "snapshots"}
 # Le filtrage des mains ne touche l echafaudage qu avec --gate-pretrain.
 GATE_OPTIONS = {"gate", "gate_soft", "gate_inside", "gate_conflict"}
 
@@ -1610,10 +1676,22 @@ def save_pretrain(path, entry):
 # ignore. "None" n est pas un trou : c est un signe sans deplacement.
 PHONOLOGY = ("Handshape.2.0", "SelectedFingers.2.0", "Flexion.2.0",
              "MajorLocation.2.0", "Movement.2.0", "SignType.2.0")
+# --phonology-set fine : les composantes plus fines d ASL-LEX, toutes visibles.
+# A 1000 signes, 52 % des erreurs sont entre deux signes qui partagent au
+# moins 5 des 7 traits de base : ce qui les separe est la (emplacement precis
+# et de fin, contact, main non dominante, pouce, repetition, changements de
+# la main). Les colonnes lexicales (initialisation, emprunt, composition,
+# densite de voisinage) ne se voient pas et restent dehors.
+PHONOLOGY_FINE = PHONOLOGY + (
+    "MinorLocation.2.0", "SecondMinorLocation.2.0", "Contact.2.0",
+    "NonDominantHandshape.2.0", "ThumbPosition.2.0", "ThumbContact.2.0",
+    "RepeatedMovement.2.0", "FlexionChange.2.0", "Spread.2.0",
+    "SpreadChange.2.0", "UlnarRotation.2.0")
+PHONOLOGY_SETS = {"base": PHONOLOGY, "fine": PHONOLOGY_FINE}
 ASL_LEX_PATH = os.path.join(PROJECT_ROOT, "data", "asl_lex", "signdata.csv")
 
 
-def phonology_table(features_dir):
+def phonology_table(features_dir, components=PHONOLOGY):
     """glose -> valeur de chaque composante (None si ASL-LEX ne la donne pas).
 
     Le code ASL-LEX de chaque glose vient de ranked_signs.json, a cote du
@@ -1630,7 +1708,7 @@ def phonology_table(features_dir):
         text = (row.get(column) or "").strip()
         return None if text in ("", "NA") else text
 
-    return {gloss: tuple(value(lex[code], c) for c in PHONOLOGY)
+    return {gloss: tuple(value(lex[code], c) for c in components)
             for gloss, code in codes.items() if code in lex}
 
 
@@ -1713,6 +1791,193 @@ def sign_accuracy(history):
     return next(v for k, v in history.history.items() if k.endswith("accuracy"))[0]
 
 
+def stored_probabilities(probabilities, suffix="", top_k=0):
+    """Les probabilites hors fold telles qu enregistrees dans le JSON.
+
+    Par defaut TOUTES, comme toujours (avec --tta elles somment a 2 par clip).
+    Gardees en tableau numpy jusqu a l ecriture du JSON (json_default) : en
+    listes Python, 5 folds a 1000 signes occupaient ~1 Go de memoire de plus,
+    pour un fichier identique.
+
+    top_k (--oof-top-k) : seulement les top_k meilleures par clip,
+    NORMALISEES (somme 1 sur toutes les classes), indices a part. A 1000
+    signes, le fichier complet pese ~138 Mo par fold.
+    """
+    if not top_k:
+        return {f"probabilities{suffix}": np.round(probabilities, 5)}
+    normalised = probabilities / probabilities.sum(axis=1, keepdims=True)
+    top = np.argsort(-normalised, axis=1)[:, :top_k]
+    return {f"top_indices{suffix}": top.tolist(),
+            f"top_probabilities{suffix}": np.round(
+                np.take_along_axis(normalised, top, axis=1), 5).tolist(),
+            "top_k": top_k}
+
+
+def fine_tune_lr(base, epoch, epochs, floor=0.01, schedule="cosine", cycles=1,
+                 cycle_start=0):
+    """Taux d Adam a l epoch `epoch` (0 = la premiere) pendant l affinage.
+
+    cosine : demi-cosinus de base a floor x base sur tout l affinage. Le taux
+    constant (1e-3) laissait la courbe a 1000 signes monter encore de 0.2 a
+    0.6 point toutes les 10 epochs a la fin des 120. Mesure au fold 1 : +0.9
+    sur la precision d un modele seul, mais -1.6 sur la moyenne des 30
+    dernieres epochs : le modele se pose, ses derniers etats se ressemblent,
+    et leur moyenne n apporte plus rien.
+
+    cyclic : taux constant jusqu a cycle_start, puis `cycles` demi-cosinus de
+    base a floor x base, chacun repartant de base (Snapshot Ensembles, Huang
+    et al. 2017). Chaque fin de cycle donne un instantane pose, et la remontee
+    du taux l envoie ailleurs : les instantanes sont bons ET differents.
+    """
+    if schedule == "constant" or (schedule == "cyclic" and epoch < cycle_start):
+        return base
+    if schedule == "cyclic":
+        length = (epochs - cycle_start) // cycles
+        progress = ((epoch - cycle_start) % length) / max(length - 1, 1)
+    else:
+        progress = epoch / max(epochs - 1, 1)
+    return base * (floor + (1.0 - floor) * 0.5 * (1.0 + np.cos(np.pi * progress)))
+
+
+def widen_head(model, units, dropout, label_smoothing=0.0, clipnorm=None):
+    """Le meme tronc, avec une tete de classification reglable.
+
+    _classifier (Dense 128 + dropout 0.5) a ete regle a 100 signes ; a 1000,
+    toute la decision passe par 128 nombres avant de choisir entre 1000
+    classes. La tete est reconstruite ici, apres build_model, plutot que dans
+    build_model : son code fait partie de l empreinte du cache de
+    pre-entrainement, et le toucher rendrait perimes les caches existants.
+    Meme disposition (tete, dropout, sortie en dernier) : add_phonology_heads
+    se branche toujours sur l entree de layers[-3].
+    """
+    trunk = model.layers[-3].input
+    x = layers.Dense(units, activation="relu", name="head_wide")(trunk)
+    x = layers.Dropout(dropout, name="head_wide_dropout")(x)
+    output = layers.Dense(model.layers[-1].units, activation="softmax",
+                          name="output_wide")(x)
+    wide = models.Model(model.inputs, output)
+    loss = (tf.keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing)
+            if label_smoothing > 0 else "sparse_categorical_crossentropy")
+    wide.compile(optimizer=tf.keras.optimizers.Adam(1e-3, clipnorm=clipnorm),
+                 loss=loss, metrics=["accuracy"])
+    return wide
+
+
+def scale_adam(optimizer, k, mode="adam"):
+    """Adapter Adam a un lot k fois plus grand que celui de la recette.
+
+    lr : taux x racine(k). adam : regle de Malladi et al. (NeurIPS 2022,
+    def. 5.2) : taux x racine(k), 1-beta1 et 1-beta2 x k, epsilon / racine(k).
+    Au pre-entrainement (lot 128 contre 32), la courbe par epoch etait
+    pratiquement la meme, et chaque epoch ~2.8x plus rapide.
+    """
+    optimizer.learning_rate = float(optimizer.learning_rate) * k ** 0.5
+    if mode == "adam":
+        optimizer.beta_1 = 1 - k * (1 - optimizer.beta_1)
+        optimizer.beta_2 = 1 - k * (1 - optimizer.beta_2)
+        optimizer.epsilon = optimizer.epsilon / k ** 0.5
+
+
+def snapshot_epochs(total, count, schedule="constant", cycles=1, cycle_start=0):
+    """Les epochs (1 = la premiere) des instantanes dont on mesure l ensemble.
+
+    Avec un taux cyclique : la fin de chaque cycle. Sinon, la regle de
+    train_final.snapshot_epochs, que le modele livre utilise : `count`
+    epochs reparties sur les 30 dernieres, par position, jamais par score.
+    """
+    if schedule == "cyclic":
+        # Les `count` DERNIERES fins de cycle (toutes si count vaut 0) : les
+        # premiers cycles donnent des instantanes moins appris.
+        length = (total - cycle_start) // cycles
+        ends = [cycle_start + length * (i + 1) for i in range(cycles)]
+        return ends[-count:] if count else ends
+    if count <= 1:
+        return [total]
+    window = min(30, total)
+    step = (window - 1) / (count - 1)
+    return sorted({total - round(i * step) for i in range(count)})
+
+
+class EpochRecord:
+    """Ce qu une passe d affinage garde de ses probabilites par epoch quand
+    il n y a qu UNE graine, sans specialistes ni BatchNorm remesuree : la
+    precision de chaque epoch, et la somme des probabilites sur la fenetre de
+    fin. C est tout ce que la suite en tirait, et dans le meme ordre de
+    calcul, donc les resultats sont identiques. Garder les matrices coutait
+    clips x classes x 4 octets par epoch : 2.9 Go a 1000 signes et 120
+    epochs, et WSL tuait le processus (11.4 Go sur 12).
+    """
+
+    def __init__(self, test_y, window, snapshots=()):
+        self.test_y, self.window = test_y, window
+        self.accuracy, self.window_sum = [], None
+        # Epochs (1 = la premiere) des instantanes : leurs probabilites sont
+        # gardees, une matrice chacune, pour mesurer leur ensemble.
+        self.snapshots, self.snapshot_sum = set(snapshots), None
+
+    def append(self, probabilities):
+        epoch = len(self.accuracy)
+        self.accuracy.append(float((probabilities.argmax(axis=1) == self.test_y).mean()))
+        if epoch in self.window:
+            # 0 + ... : comme sum(), qui part de 0, dans l ancien calcul.
+            self.window_sum = (0 + probabilities if self.window_sum is None
+                               else self.window_sum + probabilities)
+        if epoch + 1 in self.snapshots:
+            self.snapshot_sum = (0 + probabilities if self.snapshot_sum is None
+                                 else self.snapshot_sum + probabilities)
+
+    def __len__(self):
+        return len(self.accuracy)
+
+
+def json_default(value):
+    """Les tableaux numpy gardes en memoire, ecrits en listes au dernier moment."""
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f"{type(value).__name__} non serialisable")
+
+
+# Clips vus par epoch d un specialiste : ~50 clips d entrainement par paire
+# ne font que 2 lots, on les repete donc (chaque copie augmentee a part).
+PAIR_EPOCH_CLIPS = 256
+
+
+def build_pair_specialist(model, first, second, learning_rate=1e-4, clipnorm=None,
+                          label_smoothing=0.0):
+    """Une COPIE du modele affine qui ne choisit plus qu entre deux signes.
+
+    Affiner le modele lui-meme sur deux signes lui ferait oublier les 98
+    autres ; la copie a ses propres poids, le modele n est pas touche, et le
+    specialiste ne sert que quand les deux premiers choix du modele sont
+    exactement la paire (voir --pair-specialists).
+
+    La sortie part des lignes `first` et `second` de celle du modele : au
+    depart le specialiste rend exactement le choix du modele entre les deux
+    (son softmax a 100 classes restreint a la paire). Tout ce qu il change
+    ensuite vient des clips de la paire.
+
+    BatchNorm figees (mode inference) : remesurer leurs statistiques sur
+    ~50 clips de deux signes les deplacerait sans rien apprendre ; c est le
+    reglage habituel pour affiner sur peu de donnees (guide Keras du
+    transfert). jit_compile=False : 30 specialistes par run, chacun pour une
+    poignee de lots ; XLA couterait plus a compiler qu il ne ferait gagner.
+    """
+    clone = tf.keras.models.clone_model(model)
+    clone.set_weights(model.get_weights())
+    for layer in clone.layers:
+        if isinstance(layer, layers.BatchNormalization):
+            layer.trainable = False
+    output = layers.Dense(2, activation="softmax", name="pair_output")
+    specialist = models.Model(clone.inputs, output(clone.layers[-1].input))
+    kernel, bias = model.layers[-1].get_weights()
+    output.set_weights([kernel[:, [first, second]], bias[[first, second]]])
+    loss = (tf.keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing)
+            if label_smoothing > 0 else "sparse_categorical_crossentropy")
+    specialist.compile(optimizer=tf.keras.optimizers.Adam(learning_rate, clipnorm=clipnorm),
+                       loss=loss, metrics=["accuracy"], jit_compile=False)
+    return specialist
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--folds", type=int, default=5)
@@ -1774,6 +2039,11 @@ def main():
                              "mouvement, une/deux mains), avec ce poids dans la "
                              "perte. A l affinage seulement : reprend le cache "
                              "de pre-entrainement. ASL Citizen seulement.")
+    parser.add_argument("--phonology-set", default="base", choices=("base", "fine"),
+                        help="composantes predites avec --phonology : base (les 6 "
+                             "d origine) ou fine (17 : + emplacement precis et de "
+                             "fin, contact, main non dominante, pouce, repetition, "
+                             "changements de la main ; PHONOLOGY_FINE)")
     parser.add_argument("--phonology-pretrain", action="store_true",
                         help="les tetes phonologiques aussi au pre-entrainement ; "
                              "elles passent ensuite a l affinage, leurs valeurs "
@@ -1801,6 +2071,55 @@ def main():
     parser.add_argument("--tcn-dropout-end", action="store_true",
                         help="TCN : un seul dropout apres le dernier bloc, aucun "
                              "dans les blocs (aucune BatchNorm ne le suit alors)")
+    parser.add_argument("--pair-specialists", default="", metavar="A/B,C/D",
+                        help="apres l affinage de chaque fold, un specialiste par "
+                             "paire de signes confondus (build_pair_specialist), "
+                             "entraine sur les clips de la paire des signeurs "
+                             "d entrainement. Il tranche quand les deux premiers "
+                             "choix du modele sont exactement la paire. Le modele "
+                             "n est pas modifie : les deux resultats sont notes, "
+                             "sur le meme modele, donc apparies au fold pres.")
+    parser.add_argument("--pair-epochs", type=int, default=30,
+                        help="epochs de chaque specialiste, de ~256 clips augmentes "
+                             "(la paire repetee) ; la seconde moitie est moyennee")
+    parser.add_argument("--pair-lr", type=float, default=1e-4,
+                        help="taux d Adam des specialistes : dix fois moins que "
+                             "l affinage, qu ils prolongent")
+    parser.add_argument("--lr-schedule", default="constant",
+                        choices=("constant", "cosine", "cyclic"),
+                        help="taux d Adam pendant l affinage : constant (1e-3, "
+                             "comme toujours), demi-cosinus jusqu a --lr-floor x "
+                             "1e-3 a la derniere epoch, ou cyclique (--lr-cycles "
+                             "demi-cosinus apres --lr-cycle-start). Voir fine_tune_lr")
+    parser.add_argument("--head-units", type=int, default=128,
+                        help="unites de la couche dense avant la sortie (128 = la "
+                             "tete de build_model, reglee a 100 signes). Autre "
+                             "valeur : tete reconstruite par widen_head")
+    parser.add_argument("--head-dropout", type=float, default=0.5,
+                        help="dropout de cette couche (0.5 = celui de build_model)")
+    parser.add_argument("--batch-scaling", default="none", choices=("none", "lr", "adam"),
+                        help="adapter Adam de l AFFINAGE quand --batch differe de "
+                             "--scale-from, k = batch / scale-from (scale_adam). "
+                             "adam : regle de Malladi, comme --pretrain-scaling")
+    parser.add_argument("--scale-from", type=int, default=32,
+                        help="le lot pour lequel la recette a ete reglee (32)")
+    parser.add_argument("--lr-cycles", type=int, default=5,
+                        help="avec --lr-schedule cyclic : nombre de cycles, un "
+                             "instantane a la fin de chacun")
+    parser.add_argument("--lr-cycle-start", type=int, default=0, metavar="EPOCH",
+                        help="avec --lr-schedule cyclic : taux constant jusqu a "
+                             "cette epoch, les cycles ensuite")
+    parser.add_argument("--snapshots", type=int, default=0, metavar="K",
+                        help="mesurer aussi l ensemble de K instantanes que livre "
+                             "train_final (repartis sur les 30 dernieres epochs ; "
+                             "avec un taux cyclique, la fin de chaque cycle)")
+    parser.add_argument("--lr-floor", type=float, default=0.01,
+                        help="avec --lr-schedule cosine : taux final, en part du "
+                             "taux de depart")
+    parser.add_argument("--oof-top-k", type=int, default=0, metavar="K",
+                        help="n enregistrer que les K meilleures reponses par clip "
+                             "hors fold (normalisees), au lieu de toutes. 0 = toutes "
+                             "(defaut). A 1000 signes, toutes pesent ~138 Mo par fold")
     parser.add_argument("--features-dir", default=None,
                         help="dossier de sequences (defaut : data/wlasl/features)")
     parser.add_argument("--vocab", type=int, default=50,
@@ -1832,6 +2151,10 @@ def main():
                              "'dominant' ecarte, au prix d etiquettes "
                              "contradictoires dont l echafaudage n a de toute "
                              "facon pas besoin.")
+    parser.add_argument("--face", action="store_true",
+                        help="20 points du visage apres la pose (FACE_SUBSET) et 20 "
+                             "distances doigt-visage (add_face_features). Demande des "
+                             "features extraites avec extract.py --face")
     parser.add_argument("--rich", action="store_true",
                         help="23 scalaires derives de x,y (profondeur, "
                              "configuration, emplacement, orientation)")
@@ -1959,6 +2282,15 @@ def main():
              ("tcn_dropout_end", False))):
         parser.error("--tcn-norm, --tcn-kernel, --tcn-spatial-dropout et "
                      "--tcn-dropout-end demandent --cell tcn")
+    custom_head = args.head_units != 128 or args.head_dropout != 0.5
+    if custom_head and args.pretrain_vocab:
+        parser.error("--head-units / --head-dropout : pas encore avec --pretrain-vocab "
+                     "(le transfert des poids suppose la tete de build_model)")
+    if args.lr_schedule == "cyclic" and (
+            args.lr_cycles < 1 or not 0 <= args.lr_cycle_start < args.epochs
+            or (args.epochs - args.lr_cycle_start) // args.lr_cycles < 2):
+        parser.error("--lr-schedule cyclic : il faut au moins 2 epochs par cycle "
+                     "apres --lr-cycle-start")
     fingerprint = pretrain_fingerprint(args, device) if args.pretrain_cache else None
     defaults = {action.dest: action.default for action in parser._actions}
     cached_folds = []
@@ -1975,7 +2307,8 @@ def main():
                                use_cache=not args.no_load_cache,
                                with_confidence=args.confidence,
                                with_meta=gating,
-                               with_tips=args.tip_confidence)
+                               with_tips=args.tip_confidence,
+                               with_face=args.face)
 
     if args.clips_from:
         reference = load_sequences(args.variants, args.clips_from, metadata_only=True)
@@ -2023,6 +2356,18 @@ def main():
     glosses = sorted({r["gloss"] for r in records})
     index = {g: i for i, g in enumerate(glosses)}
 
+    # Ici, tant que `index` est le dictionnaire des gloses : la boucle de
+    # pre-entrainement reutilise ce nom plus bas.
+    pair_ids = []
+    for item in filter(None, (p.strip() for p in args.pair_specialists.split(","))):
+        names = [n.strip() for n in item.split("/")]
+        if len(names) != 2 or names[0] == names[1] or not all(names):
+            parser.error(f"--pair-specialists : {item!r} n est pas une paire A/B")
+        unknown = [n for n in names if n not in index]
+        if unknown:
+            parser.error(f"--pair-specialists : {', '.join(unknown)} hors du vocabulaire")
+        pair_ids.append((index[names[0]], index[names[1]]))
+
     features = np.stack([pad_sequence(r["features"]) for r in records])
     labels = np.array([index[r["gloss"]] for r in records], dtype=np.int32)
     signers = np.array([r["signer_id"] for r in records])
@@ -2040,6 +2385,8 @@ def main():
     tail = (2 if args.confidence else 0) + (10 if args.tip_confidence else 0)
     layout = Layout.from_dim(features.shape[2] - tail)
     layout.tail = tail
+    if args.face:
+        layout.face_points = len(FACE_SUBSET)
 
     # Les deux agissent sur la disposition BRUTE, avant mirror et avant le
     # passage au modele : combler puis lisser une trajectoire n a de sens que
@@ -2082,6 +2429,16 @@ def main():
         features = smooth_confidence(features, layout, args.smooth)
         print(f"lissage pondere par la confiance sur {args.smooth} frames")
 
+    if not args.pretrain_vocab:
+        # Les sequences sont maintenant dans `features`, les confiances dans
+        # les tableaux du filtrage : les garder aussi dans les enregistrements
+        # coutait ~1.2 Go a 1000 signes, pour rien (la suite ne lit que la
+        # glose et le rang). Avec --pretrain-vocab, cached_sequences peut
+        # rendre ces MEMES enregistrements a l echafaudage : on n y touche pas.
+        for record in records:
+            record.pop("features", None)
+            record.pop("meta", None)
+
     def to_model(batch):
         # Les indices de profondeur se calculent sur la disposition COMPLETE
         # (positions des mains et de la pose codees en dur), donc avant la
@@ -2091,6 +2448,8 @@ def main():
             pieces.append(add_rich_features(batch, layout)[:, :, -23:])
         elif args.depth_proxy:
             pieces.append(add_depth_proxy(batch)[:, :, -4:])
+        if args.face:
+            pieces.append(add_face_features(batch, layout))
         if args.symmetry:
             pieces.append(add_symmetry(batch, layout)[:, :, -2:])
         if args.handshape or args.handshape_full:
@@ -2134,15 +2493,21 @@ def main():
                 # pas du nombre de fils ni de l ordre ou ils finissent.
                 seeds = rng.integers(0, 2 ** 63, size=PREP_CHUNKS)
                 parts = np.array_split(order, PREP_CHUNKS)
+                # Chaque morceau ecrit A SA PLACE dans le lot : les assembler
+                # puis les recoller (np.concatenate) doublait le lot en
+                # memoire, 1.2 Go a 1000 signes. float32 : la conversion que
+                # Keras faisait de toute facon a l entree du modele.
+                batch = np.empty((len(order), x.shape[1], feature_dim), dtype=np.float32)
+                bounds = np.cumsum([0] + [len(p) for p in parts])
 
                 def piece(i):
                     part = augment_batch_fast(x[parts[i]], np.random.default_rng(seeds[i]),
                                               layout, args.hand_dropout)
                     if args.velocity:
                         part = add_velocity(part)
-                    return to_model(part)
+                    batch[bounds[i]:bounds[i + 1]] = to_model(part)
 
-                batch = np.concatenate(list(prep_pool.map(piece, range(PREP_CHUNKS))))
+                list(prep_pool.map(piece, range(PREP_CHUNKS)))
             else:
                 batch = augment_batch(x[order], rng, layout, args.hand_dropout)
                 if args.velocity:
@@ -2170,6 +2535,45 @@ def main():
                 pending = pool.submit(prepare) if index + 1 < count else None
                 yield ready
 
+    def train_pair_specialists(trained, train_x, train_y, eval_x, mirror_x, test_y, rng):
+        """Un specialiste par paire de --pair-specialists, depuis `trained`.
+
+        Rend, par paire : p (probabilite du PREMIER signe) sur tous les clips
+        de test, moyennee sur la seconde moitie des epochs comme le plateau du
+        modele ; la meme p par epoch sur les seuls clips de la paire (la
+        courbe) ; et la precision d entrainement par epoch, qui dit si le
+        specialiste separe au moins les signeurs qu il voit.
+        """
+        runs = {}
+        half = args.pair_epochs // 2
+        for first, second in pair_ids:
+            pick = np.isin(train_y, [first, second])
+            pair_x = train_x[pick]
+            pair_y = (train_y[pick] == second).astype(np.int32)   # 0 = premier
+            repeat = max(1, round(PAIR_EPOCH_CLIPS / len(pair_x)))
+            pair_x = np.tile(pair_x, (repeat, 1, 1))
+            pair_y = np.tile(pair_y, repeat)
+            in_pair = np.isin(test_y, [first, second])
+            specialist = build_pair_specialist(trained, first, second, args.pair_lr,
+                                               args.clipnorm or None, args.label_smoothing)
+            curve, train_curve = [], []
+            tail_sum = np.zeros(len(test_y))
+            for epoch, (batch_x, batch_y) in enumerate(
+                    prepared_epochs(pair_x, pair_y, args.pair_epochs, 2, rng)):
+                history = specialist.fit(batch_x, batch_y, batch_size=args.batch,
+                                         epochs=1, verbose=0)
+                train_curve.append(float(history.history["accuracy"][0]))
+                p = specialist.predict(eval_x, batch_size=1024, verbose=0)[:, 0]
+                if args.tta:
+                    p = (p + specialist.predict(mirror_x, batch_size=1024,
+                                                verbose=0)[:, 0]) / 2
+                curve.append(p[in_pair])
+                if epoch >= half:
+                    tail_sum += p
+            runs[(first, second)] = {"p": tail_sum / (args.pair_epochs - half),
+                                     "curve": np.array(curve), "train": train_curve}
+        return runs
+
     # La velocite double les colonnes BRUTES uniquement : add_velocity est
     # appliquee avant to_model, donc les scalaires derives sont ajoutes APRES
     # le doublement et ne sont pas doubles. Multiplier le total, comme le
@@ -2189,6 +2593,8 @@ def main():
     elif args.depth_proxy:
         base_dim += 4
 
+    if args.face:
+        base_dim += 2 * 2 * len(FACE_TARGETS)
     feature_dim = base_dim
 
     # Le ST-GCN lit les colonnes brutes comme des articulations : il lui faut
@@ -2208,6 +2614,8 @@ def main():
     scores = []
     histories = []
     recal_histories = []
+    specialist_histories = []
+    pair_reports = []
     out_of_fold = []
     seed_curves = []
     pretrain_curves = []
@@ -2233,7 +2641,8 @@ def main():
                                  use_cache=not args.no_load_cache,
                                  with_confidence=args.confidence,
                                  with_meta=gating and args.gate_pretrain,
-                                 with_tips=False)
+                                 with_tips=False,
+                                 with_face=args.face)
         # Les n premiers signes CIBLE COMPRISE, comme pour WLASL : avec ASL
         # Citizen, --pretrain-vocab 400 donne les rangs 1 a 400.
         wide = top_glosses(extra, args.pretrain_vocab)
@@ -2268,7 +2677,8 @@ def main():
     phonology = pre_phonology = None
     phonology_sizes = []
     if args.phonology:
-        table = phonology_table(args.features_dir or FEATURES_DIR)
+        components = PHONOLOGY_SETS[args.phonology_set]
+        table = phonology_table(args.features_dir or FEATURES_DIR, components)
         used = {r["gloss"] for r in records}
         if pretrain_x is not None:
             used |= {r["gloss"] for r in extra}
@@ -2280,20 +2690,35 @@ def main():
         # tetes ont la meme taille au pre-entrainement et a l affinage, et
         # peuvent passer de l un a l autre.
         values = [sorted({table[g][k] for g in used} - {None})
-                  for k in range(len(PHONOLOGY))]
+                  for k in range(len(components))]
         phonology_sizes = [len(v) for v in values]
 
         def encode(items):
             return [np.array([values[k].index(table[r["gloss"]][k])
                               if table[r["gloss"]][k] is not None else -1
                               for r in items], dtype=np.int32)
-                    for k in range(len(PHONOLOGY))]
+                    for k in range(len(components))]
 
         phonology = encode(records)
         if pretrain_x is not None:
             pre_phonology = encode(extra)
         print("phonologie (poids {}) : {}\n".format(args.phonology, ", ".join(
-            f"{c.split('.')[0]} {n}" for c, n in zip(PHONOLOGY, phonology_sizes))))
+            f"{c.split('.')[0]} {n}" for c, n in zip(components, phonology_sizes))))
+
+    # Une graine, sans specialistes ni BatchNorm remesuree : on ne garde pas
+    # les probabilites de chaque epoch (EpochRecord), seulement ce que la
+    # suite en tire. Sinon, toutes, comme avant.
+    light_curves = args.seeds == 1 and not pair_ids and not args.bn_recalibration
+    fine_window = range(max(args.epochs - 30, 0), args.epochs)
+    # L ensemble d instantanes que livre train_final, mesure ici sur chaque
+    # fold : la moyenne des 30 dernieres epochs n en est qu une approximation,
+    # et un taux cyclique la fausserait.
+    snapshot_list = (snapshot_epochs(args.epochs, args.snapshots, args.lr_schedule,
+                                     args.lr_cycles, args.lr_cycle_start)
+                     if args.snapshots or args.lr_schedule == "cyclic" else [])
+    snapshot_scores = []
+    if snapshot_list:
+        print(f"ensemble d instantanes mesure : epochs {snapshot_list}\n")
 
     for fold_index, held in enumerate(folds, start=1):
         if only_folds and fold_index not in only_folds:
@@ -2324,11 +2749,24 @@ def main():
 
         test_x, test_y = features[test_mask], labels[test_mask]
 
-        eval_x = to_model(add_velocity(test_x) if args.velocity else test_x)
+        # float32 : la conversion que Keras fait de toute facon a l entree du
+        # modele ; en float64, les deux copies pesaient 0.6 Go de plus a 1000
+        # signes.
+        eval_x = to_model(add_velocity(test_x) if args.velocity else test_x
+                          ).astype(np.float32, copy=False)
         mirror_x = mirror(test_x, layout)
         if args.velocity:
             mirror_x = add_velocity(mirror_x)
-        mirror_x = to_model(mirror_x)
+        mirror_x = to_model(mirror_x).astype(np.float32, copy=False)
+        # 3000 clips d entrainement, ni augmentes ni sous dropout : la
+        # precision d entrainement "propre" affichee pendant l affinage. Tirage
+        # a part (graine du fold) : le generateur de l entrainement n y est
+        # pour rien, donc le run est le meme qu avant.
+        seen = np.random.default_rng(10_000 + fold_index).choice(
+            len(train_x), min(3000, len(train_x)), replace=False)
+        train_eval_x = to_model(add_velocity(train_x[seen]) if args.velocity
+                                else train_x[seen]).astype(np.float32, copy=False)
+        train_eval_y = train_y[seen]
 
         # Un modele par graine ; leurs probabilites sont moyennees. Les
         # graines divergent beaucoup ici (les folds vont de 0.31 a 0.44),
@@ -2336,6 +2774,7 @@ def main():
         # precision.
         curves = []
         recal_curves = []
+        specialist_runs = []
         probe_curves = {probe: [] for probe in probe_list}
         # Jamais partage ENTRE folds : le pre-entrainement exclut les signeurs
         # du fold de test, donc le reutiliser ailleurs serait une fuite.
@@ -2350,6 +2789,9 @@ def main():
                                 raw_dim=raw_dim, readout=args.readout,
                                 clipnorm=args.clipnorm or None,
                                 layer_norm=args.layer_norm, **tcn_options)
+            if custom_head:
+                model = widen_head(model, args.head_units, args.head_dropout,
+                                   args.label_smoothing, args.clipnorm or None)
 
             reuse = args.shared_pretrain and shared is not None
             pretrain_now = pretrain_x is not None and not reuse
@@ -2505,6 +2947,9 @@ def main():
                                         readout=args.readout,
                                         clipnorm=args.clipnorm or None,
                                         layer_norm=args.layer_norm, **tcn_options)
+                    if custom_head:
+                        fresh = widen_head(fresh, args.head_units, args.head_dropout,
+                                           args.label_smoothing, args.clipnorm or None)
 
                 if pretrain_x is not None:
                     # Tout sauf la couche de sortie, dont le nombre de classes
@@ -2530,7 +2975,8 @@ def main():
                         for head_layer, weights in zip(heads, head_source):
                             head_layer.set_weights(weights)
 
-                curve = []
+                curve = (EpochRecord(test_y, fine_window, snapshot_list)
+                         if light_curves else [])
                 # Avec --bn-recalibration et des BatchNorm, chaque epoch est
                 # notee deux fois (mesure faite : +0.1 point, du bruit ; elle
                 # doublait presque la duree de l affinage) : telle
@@ -2541,11 +2987,26 @@ def main():
                 norms = (bn_probes(fresh) if args.bn_recalibration
                          and probe is probe_list[-1] else [])
                 recal = []
-                for batch_x, fit_y in prepared_epochs(train_x, train_y, args.epochs,
-                                                      len(glosses), rng,
-                                                      extra=train_phonology):
-                    trainer.fit(batch_x, fit_y, batch_size=args.batch,
-                                epochs=1, verbose=0)
+                if args.batch_scaling != "none" and args.batch != args.scale_from:
+                    scale_adam(trainer.optimizer, args.batch / args.scale_from,
+                               args.batch_scaling)
+                    if seed_index == 0 and probe is probe_list[-1]:
+                        optimizer = trainer.optimizer
+                        print(f"    Adam de l affinage : lot {args.batch}, taux "
+                              f"{float(optimizer.learning_rate):.2e}, beta1 "
+                              f"{optimizer.beta_1:.3f}, beta2 {optimizer.beta_2:.4f}, "
+                              f"epsilon {optimizer.epsilon:.1e}", flush=True)
+                base_lr = float(trainer.optimizer.learning_rate)
+                fine_started = time.perf_counter()
+                for epoch_index, (batch_x, fit_y) in enumerate(prepared_epochs(
+                        train_x, train_y, args.epochs, len(glosses), rng,
+                        extra=train_phonology)):
+                    if args.lr_schedule != "constant":
+                        trainer.optimizer.learning_rate = fine_tune_lr(
+                            base_lr, epoch_index, args.epochs, args.lr_floor,
+                            args.lr_schedule, args.lr_cycles, args.lr_cycle_start)
+                    history = trainer.fit(batch_x, fit_y, batch_size=args.batch,
+                                          epochs=1, verbose=0)
 
                     probabilities = fresh.predict(eval_x, verbose=0)
                     if args.tta:
@@ -2554,6 +3015,22 @@ def main():
                         probabilities = probabilities + fresh.predict(
                             mirror_x, verbose=0)
                     curve.append(probabilities)
+                    # L affinage ne disait rien avant la fin du fold : sur un
+                    # grand vocabulaire, une demi-heure sans voir la courbe.
+                    if (seed_index == 0 and probe is probe_list[-1]
+                            and (len(curve) % 5 == 0 or len(curve) == args.epochs)):
+                        # Entrainement "augmente" : les clips de l epoch, tels
+                        # que le modele les apprend (augmentation, dropout).
+                        # "propre" : 3000 clips d entrainement sans l un ni
+                        # l autre. Propre pres de 100 % : le modele memorise,
+                        # la limite est l information ; nettement en dessous :
+                        # il manque de capacite.
+                        clean = np.mean(fresh.predict(train_eval_x, verbose=0)
+                                        .argmax(axis=1) == train_eval_y)
+                        print(f"      affinage e{len(curve)}/{args.epochs}  "
+                              f"{np.mean(probabilities.argmax(axis=1) == test_y):.4f}   "
+                              f"entrainement : augmente {sign_accuracy(history):.3f}, "
+                              f"propre {clean:.3f}", flush=True)
 
                     if norms:
                         saved = recalibrate_bn(norms, batch_x, args.batch)
@@ -2564,9 +3041,23 @@ def main():
                         restore_bn(norms, saved)
                         recal.append(recalibrated)
 
+                if seed_index == 0 and probe is probe_list[-1]:
+                    # Entrainement, evaluation et preparation compris : ce que
+                    # coute une epoch d affinage, pour comparer les lots.
+                    print(f"    affinage : {(time.perf_counter() - fine_started) / args.epochs:.1f} s "
+                          f"par epoch (lot {args.batch})", flush=True)
                 probe_curves[probe].append(curve)
                 if norms:
                     recal_curves.append(recal)
+                if pair_ids and probe is probe_list[-1]:
+                    # Apres l affinage, et sur le generateur du fold : le
+                    # modele et ses courbes sont ceux d un run sans eux.
+                    started = time.perf_counter()
+                    specialist_runs.append(train_pair_specialists(
+                        fresh, train_x, train_y, eval_x, mirror_x, test_y, rng))
+                    if seed_index == 0:
+                        print(f"    {len(pair_ids)} specialistes de paires : "
+                              f"{time.perf_counter() - started:.0f} s", flush=True)
 
             curves = probe_curves[probe_list[-1]]
 
@@ -2574,10 +3065,13 @@ def main():
         # moyennees, puis moyenne des 30 dernieres.
         for probe in probe_list:
             group = probe_curves[probe]
-            tail = []
-            for epoch in range(max(args.epochs - 30, 0), args.epochs):
-                summed = sum(c[epoch] for c in group)
-                tail.append(float((summed.argmax(axis=1) == test_y).mean()))
+            if light_curves:
+                tail = [group[0].accuracy[epoch] for epoch in fine_window]
+            else:
+                tail = []
+                for epoch in range(max(args.epochs - 30, 0), args.epochs):
+                    summed = sum(c[epoch] for c in group)
+                    tail.append(float((summed.argmax(axis=1) == test_y).mean()))
             probe_histories[probe].append(round(float(np.mean(tail)), 4))
 
         if probes:
@@ -2587,10 +3081,13 @@ def main():
             print(f"    sondes de pre-entrainement : {shown}", flush=True)
 
         # Precision par epoch, ensemble des graines moyenne.
-        curve = []
-        for epoch in range(args.epochs):
-            summed = sum(c[epoch] for c in curves)
-            curve.append(round(float((summed.argmax(axis=1) == test_y).mean()), 4))
+        if light_curves:
+            curve = [round(a, 4) for a in curves[0].accuracy]
+        else:
+            curve = []
+            for epoch in range(args.epochs):
+                summed = sum(c[epoch] for c in curves)
+                curve.append(round(float((summed.argmax(axis=1) == test_y).mean()), 4))
 
         # Predictions HORS FOLD, moyennees sur les 30 dernieres epochs pour
         # correspondre a la metrique rapportee et non a une epoch unique.
@@ -2598,12 +3095,25 @@ def main():
         # final a vu toutes les donnees, et l evaluer dessus cacherait
         # precisement les confusions qu on cherche.
         window = range(max(args.epochs - 30, 0), args.epochs)
-        tail_probabilities = sum(sum(c[epoch] for c in curves) for epoch in window)
-        tail_probabilities = tail_probabilities / (len(curves) * len(window))
-        out_of_fold.append({
-            "labels": [int(y) for y in test_y],
-            "probabilities": np.round(tail_probabilities, 5).tolist(),
-        })
+        if light_curves:
+            tail_probabilities = curves[0].window_sum / (len(curves) * len(window))
+        else:
+            tail_probabilities = sum(sum(c[epoch] for c in curves) for epoch in window)
+            tail_probabilities = tail_probabilities / (len(curves) * len(window))
+        if snapshot_list:
+            if light_curves:
+                ensemble = curves[0].snapshot_sum
+            else:
+                ensemble = sum(c[e - 1] for c in curves for e in snapshot_list)
+            snapshot_scores.append(round(float((ensemble.argmax(axis=1) == test_y).mean()), 4))
+            print(f"    ensemble de {len(snapshot_list)} instantanes : "
+                  f"{snapshot_scores[-1]:.4f}  (modele seul, plateau "
+                  f"{np.mean([curve[e] for e in window]):.4f})", flush=True)
+            ensemble = None
+
+        out_of_fold.append({"labels": [int(y) for y in test_y],
+                            **stored_probabilities(tail_probabilities,
+                                                  top_k=args.oof_top_k)})
         if recal_curves:
             recal_curve = []
             for epoch in range(args.epochs):
@@ -2611,18 +3121,85 @@ def main():
                 recal_curve.append(round(float((summed.argmax(axis=1) == test_y).mean()), 4))
             recal_histories.append(recal_curve)
             recal_tail = sum(sum(c[epoch] for c in recal_curves) for epoch in window)
-            out_of_fold[-1]["probabilities_bn_recalibrated"] = np.round(
-                recal_tail / (len(recal_curves) * len(window)), 5).tolist()
+            out_of_fold[-1].update(stored_probabilities(
+                recal_tail / (len(recal_curves) * len(window)), "_bn_recalibrated",
+                args.oof_top_k))
             print(f"    BatchNorm remesuree sans dropout : plateau "
                   f"{np.mean([recal_curve[e] for e in window]):.4f}  (telle quelle "
                   f"{np.mean([curve[e] for e in window]):.4f})", flush=True)
+
+        if pair_ids:
+            # Graines moyennees, comme les probabilites du modele.
+            pair_p = {pair: np.mean([run[pair]["p"] for run in specialist_runs], axis=0)
+                      for pair in pair_ids}
+
+            def with_specialists(probabilities):
+                """La decision du modele, sauf quand ses deux premiers choix
+                sont exactement une paire : son specialiste tranche alors.
+                Deux paires ne peuvent pas etre en tete toutes les deux."""
+                decision = probabilities.argmax(axis=1)
+                top = np.sort(np.argsort(probabilities, axis=1)[:, -2:], axis=1)
+                hits = {}
+                for (first, second), p in pair_p.items():
+                    low, high = sorted((first, second))
+                    hit = (top[:, 0] == low) & (top[:, 1] == high)
+                    decision = np.where(hit, np.where(p >= 0.5, first, second), decision)
+                    hits[(first, second)] = hit
+                return decision, hits
+
+            # Epoch par epoch, comme `curve` : le plateau des deux se compare
+            # au fold pres. Le specialiste, lui, est le meme a chaque epoch.
+            specialist_histories.append([
+                round(float((with_specialists(sum(c[e] for c in curves))[0]
+                             == test_y).mean()), 4) for e in range(args.epochs)])
+            model_tail = tail_probabilities.argmax(axis=1)
+            pair_tail, hits = with_specialists(tail_probabilities)
+            report = {}
+            for first, second in pair_ids:
+                in_pair = np.isin(test_y, [first, second])
+                truth = test_y[in_pair]
+                p = pair_p[(first, second)]
+                # Le choix du modele ENTRE les deux, que la paire soit en
+                # tete ou non : ce que le specialiste doit battre.
+                model_pair = np.where(tail_probabilities[:, first]
+                                      >= tail_probabilities[:, second], first, second)
+                curve_p = np.mean([run[(first, second)]["curve"]
+                                   for run in specialist_runs], axis=0)
+                hit = hits[(first, second)]
+                report[f"{glosses[first]}/{glosses[second]}"] = {
+                    "clips": int(in_pair.sum()),
+                    "model_correct": int((model_pair[in_pair] == truth).sum()),
+                    "specialist_correct": int((np.where(p >= 0.5, first, second)[in_pair]
+                                               == truth).sum()),
+                    "specialist_curve": [round(float((np.where(row >= 0.5, first, second)
+                                                      == truth).mean()), 4)
+                                         for row in curve_p] if in_pair.any() else [],
+                    "train_curve": [round(float(v), 4) for v in np.mean(
+                        [run[(first, second)]["train"] for run in specialist_runs], axis=0)],
+                    "triggered": int(hit.sum()),
+                    "fixed": int((hit & (model_tail != test_y) & (pair_tail == test_y)).sum()),
+                    "broken": int((hit & (model_tail == test_y) & (pair_tail != test_y)).sum()),
+                }
+            pair_reports.append(report)
+            out_of_fold[-1]["pair_specialist_p"] = {
+                f"{glosses[a]}/{glosses[b]}": np.round(p, 5).tolist()
+                for (a, b), p in pair_p.items()}
+            shown = "  ".join(f"{name} {r['model_correct']}->{r['specialist_correct']}/"
+                              f"{r['clips']}" for name, r in report.items())
+            print(f"    specialistes : plateau "
+                  f"{np.mean([curve[e] for e in window]):.4f} -> "
+                  f"{np.mean([specialist_histories[-1][e] for e in window]):.4f}"
+                  f"   paires (modele -> specialiste) : {shown}", flush=True)
 
         # Precision selon le NOMBRE de graines moyennees, sur la meme fenetre
         # de 30 epochs que la metrique rapportee. Les rendements de
         # l ensemble sont decroissants, et c est la seule facon de savoir ou
         # ils cessent de payer sans lancer un run par valeur.
         by_seed = []
-        for count in range(1, len(curves) + 1):
+        if light_curves:
+            by_seed.append(round(float((curves[0].window_sum.argmax(axis=1)
+                                        == test_y).mean()), 4))
+        for count in range(1, len(curves) + 1) if not light_curves else ():
             partial = sum(sum(curves[k][epoch] for k in range(count))
                           for epoch in window)
             by_seed.append(round(float((partial.argmax(axis=1) == test_y).mean()), 4))
@@ -2654,6 +3231,15 @@ def main():
               f"train {len(train_x):>4}  test {len(test_x):>4}  "
               f"final {final:.4f}   (meilleur vu {max(curve):.4f})", flush=True)
 
+        # Le fold suivant allouait ses tableaux AVANT que ceux-ci ne soient
+        # remplaces. A 1000 signes et 120 epochs, les probabilites par epoch
+        # pesent ~2.9 Go : WSL a tue le processus (11.4 Go sur 12) au passage
+        # au fold 2. On les libere ici, avec les clips du fold.
+        curves = probe_curves = recal_curves = specialist_runs = None
+        train_x = test_x = eval_x = mirror_x = tail_probabilities = None
+        train_eval_x = None
+        gc.collect()
+
     scores = np.array(scores)
     # Moyenne de fin de plateau : lire une seule epoch fait dependre le
     # resultat de l'epoch sur laquelle on tombe (ecart de 2 points mesure).
@@ -2673,6 +3259,29 @@ def main():
     print(f"    moyenne {scores.mean():.4f}  ecart-type {scores.std():.4f}")
     print(f"    folds   {', '.join(f'{s:.3f}' for s in scores)}")
     print(f"    hasard  {1 / len(glosses):.4f}")
+    if snapshot_scores:
+        print(f"    ensemble de {len(snapshot_list)} instantanes (epochs {snapshot_list}) "
+              f"{np.mean(snapshot_scores):.4f}  ecart-type {np.std(snapshot_scores):.4f}  "
+              f"folds {', '.join(f'{s:.3f}' for s in snapshot_scores)}")
+
+    specialist_tail = None
+    if specialist_histories:
+        # Meme modele, meme fenetre : la difference est celle des seuls
+        # specialistes, appariee fold par fold.
+        specialist_tail = np.array([np.mean(c[-30:]) for c in specialist_histories])
+        gains = specialist_tail - tail
+        print(f"\n  specialistes de paires ({args.pair_epochs} epochs, taux {args.pair_lr:g})")
+        print(f"    plateau {tail.mean():.4f} -> {specialist_tail.mean():.4f}  "
+              f"({gains.mean() * 100:+.2f} points ; folds "
+              f"{', '.join(f'{g * 100:+.2f}' for g in gains)})")
+        for name in pair_reports[0]:
+            rows = [r[name] for r in pair_reports]
+            clips = sum(r["clips"] for r in rows)
+            print(f"    {name:22s} entre les deux : modele "
+                  f"{sum(r['model_correct'] for r in rows) / clips:.3f}, specialiste "
+                  f"{sum(r['specialist_correct'] for r in rows) / clips:.3f}  ({clips} clips)"
+                  f"   corriges {sum(r['fixed'] for r in rows)}, "
+                  f"casses {sum(r['broken'] for r in rows)}")
 
     base = results_path_for(args.features_dir)
     out_path = base.replace(".json", args.tag + ".json") if args.tag else base
@@ -2725,12 +3334,40 @@ def main():
                 "pretrain_batch": args.pretrain_batch or args.batch,
                 "pretrain_scaling": args.pretrain_scaling,
                 "fast_prep": args.fast_prep,
+                "head_units": args.head_units,
+                "head_dropout": args.head_dropout,
+                "batch": args.batch,
+                "batch_scaling": args.batch_scaling if args.batch != args.scale_from else None,
+                "lr_schedule": args.lr_schedule,
+                "lr_floor": args.lr_floor if args.lr_schedule != "constant" else None,
+                "lr_cycles": args.lr_cycles if args.lr_schedule == "cyclic" else None,
+                "lr_cycle_start": (args.lr_cycle_start if args.lr_schedule == "cyclic"
+                                   else None),
+                # Precision de l ensemble des instantanes (moyenne de leurs
+                # probabilites), fold par fold : ce que livre train_final.
+                "snapshot_epochs": snapshot_list or None,
+                "per_fold_snapshot_ensemble": snapshot_scores or None,
+                "snapshot_ensemble_mean": (float(np.mean(snapshot_scores))
+                                           if snapshot_scores else None),
                 # Meme modele, memes poids, BatchNorm remesuree sans dropout
                 # avant chaque evaluation (bn_probes). None sans BatchNorm.
                 "curves_bn_recalibrated": recal_histories or None,
+                # Meme modele, decision du specialiste quand les deux premiers
+                # choix sont sa paire (build_pair_specialist).
+                "pair_specialists": ([f"{glosses[a]}/{glosses[b]}" for a, b in pair_ids]
+                                     or None),
+                "pair_epochs": args.pair_epochs if pair_ids else None,
+                "pair_lr": args.pair_lr if pair_ids else None,
+                "curves_specialists": specialist_histories or None,
+                "per_fold_plateau_specialists": ([float(x) for x in specialist_tail]
+                                                 if specialist_tail is not None else None),
+                "plateau_mean_specialists": (float(specialist_tail.mean())
+                                             if specialist_tail is not None else None),
+                "pair_reports": pair_reports or None,
                 "phonology": args.phonology or None,
                 "phonology_pretrain": args.phonology_pretrain,
-                "phonology_components": ({c: n for c, n in zip(PHONOLOGY, phonology_sizes)}
+                "phonology_set": args.phonology_set if args.phonology else None,
+                "phonology_components": ({c: n for c, n in zip(components, phonology_sizes)}
                                          if phonology_sizes else None),
                 "pretrain_cache": args.pretrain_cache or None,
                 "pretrain_cached_folds": sorted(set(cached_folds)),
@@ -2740,6 +3377,7 @@ def main():
                 "handshape": args.handshape,
                 "tip_confidence": args.tip_confidence,
                 "handshape_full": args.handshape_full,
+                "face": args.face,
                 "interpolate": args.interpolate,
                 "smooth": args.smooth,
                 "hand_dropout": args.hand_dropout,
@@ -2771,7 +3409,7 @@ def main():
                                     if k is not None},
                 "classes": glosses,
             },
-            handle, ensure_ascii=False, indent=1,
+            handle, ensure_ascii=False, indent=1, default=json_default,
         )
     print(f"\n  resultats : {out_path}")
     leftover = results_path_for(args.features_dir).replace(".json", f"{args.tag}.partial.json")
