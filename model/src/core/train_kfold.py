@@ -19,8 +19,10 @@ import argparse
 import collections
 import concurrent.futures
 import csv
+import ctypes
 import gc
 import time
+import types
 import glob
 import hashlib
 import inspect
@@ -1598,7 +1600,7 @@ FINE_TUNE_ONLY = {"bn_recalibration", "no_load_cache", "prep_threads", "epochs",
                   # les specialistes partent du modele DEJA affine
                   "pair_specialists", "pair_epochs", "pair_lr",
                   # ce qui est ecrit des resultats, pas ce qui est appris
-                  "oof_top_k",
+                  "oof_top_k", "memory_trace", "stream_fit", "cache_eval",
                   # le taux de l affinage, pas celui du pre-entrainement
                   "lr_schedule", "lr_floor", "lr_cycles", "lr_cycle_start",
                   "batch_scaling", "scale_from", "head_units", "head_dropout",
@@ -1898,6 +1900,205 @@ def snapshot_epochs(total, count, schedule="constant", cycles=1, cycle_start=0):
     return sorted({total - round(i * step) for i in range(count)})
 
 
+def release_memory():
+    """Rendre au systeme la memoire que Python et numpy ont liberee.
+
+    Les sequences du cache sont ~30 000 petits tableaux : liberes, ils restent
+    dans le tas de malloc, comptes dans la RSS (2.3 Go a 1000 signes avec le
+    visage) et inutilisables pour les grands tableaux, qui passent par mmap.
+    malloc_trim les rend. Sans effet hors Linux.
+    """
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def memory_mb():
+    """(RSS, pic depuis la derniere remise a zero, swap), en Mo. Linux seulement."""
+    values = {}
+    try:
+        with open("/proc/self/status") as handle:
+            for line in handle:
+                if line.startswith(("VmRSS", "VmHWM", "VmSwap")):
+                    key, value = line.split(":")
+                    values[key] = int(value.split()[0]) // 1024
+    except OSError:
+        pass
+    return values.get("VmRSS"), values.get("VmHWM"), values.get("VmSwap", 0)
+
+
+def memory_mark(label, enabled=True):
+    """--memory-trace : memoire a cette etape, et son PIC depuis la precedente.
+
+    Le pic est remis a zero apres chaque mesure (/proc/self/clear_refs), si
+    bien que chaque pic se rapporte a la phase qui vient de s ecouler. Ecrit
+    quand le run a 1000 signes avec le visage est passe en swap (11 Go sur
+    12), pour savoir ou va la memoire avant de la reduire.
+    """
+    if not enabled:
+        return
+    rss, peak, swapped = memory_mb()
+    # En swap, la RSS ne compte plus ce qui est parti sur le disque.
+    print(f"    [memoire] {label:44s} {rss:>6} Mo   pic {peak:>6} Mo"
+          f"{f'   swap {swapped} Mo' if swapped else ''}", flush=True)
+    try:
+        with open("/proc/self/clear_refs", "w") as handle:
+            handle.write("5")
+    except OSError:
+        pass
+
+
+class LazyInputs:
+    """Entrees du modele calculees par morceaux, a chaque prediction.
+
+    Les entrees de test et leur miroir etaient gardees en entier tout le fold
+    (2 x 0.42 Go a 1000 signes avec le visage), et predict() en refaisait une
+    copie a chaque appel. Recalculees par morceaux de 4096 clips, multiple du
+    lot de 32 de predict : les lots sont les memes, les probabilites aussi
+    (4096 : 6 appels a predict par jeu de test au lieu de 24 a 1024).
+    """
+
+    def __init__(self, raw, prepare, chunk=4096, cache=False):
+        self.raw, self.prepare, self.chunk = raw, prepare, chunk
+        # cache : les morceaux prepares une fois pour tout le fold. Le
+        # recalcul a chaque epoch coutait ~3 s par epoch a 1000 signes avec le
+        # visage ; garder les morceaux coute la taille des entrees (0.4 Go par
+        # jeu), mais jamais un seul bloc ni la copie de predict() d avant.
+        self.cached = ([prepare(raw[start:start + chunk])
+                        for start in range(0, len(raw), chunk)] if cache else None)
+
+    def __len__(self):
+        return len(self.raw)
+
+    def _chunks(self):
+        if self.cached is not None:
+            yield from self.cached
+            return
+        for start in range(0, len(self.raw), self.chunk):
+            yield self.prepare(self.raw[start:start + self.chunk])
+
+    def predict(self, model):
+        return np.concatenate([model.predict(part, verbose=0) for part in self._chunks()])
+
+
+class EpochChunks:
+    """Une epoch preparee morceau par morceau, au fil de fit().
+
+    --fast-prep prepare l epoch en PREP_CHUNKS morceaux, chacun avec sa
+    graine. Tout preparer d avance gardait l epoch entiere en memoire (1.7 Go
+    a 1000 signes avec le visage, le double avec le prechargement), alors que
+    l affinage ne la lit plus que lot par lot (train_epoch). Ici chaque morceau
+    est calcule quand le premier de ses lots est demande, `lookahead`
+    morceaux d avance sur les fils de preparation, et oublie une fois passe :
+    memes morceaux, memes graines, memes donnees, ~3 morceaux en memoire.
+    """
+
+    def __init__(self, sizes, build, pool, lookahead=4, kickoff=2):
+        self.bounds = np.cumsum([0] + list(sizes))
+        self.build, self.pool, self.lookahead = build, pool, lookahead
+        self.futures = {}
+        self.width = None
+        self.waited = 0.0             # secondes passees a attendre un morceau
+        # Les `kickoff` premiers morceaux sont lances des maintenant : l epoch
+        # est preparee (prepared_epochs) pendant que la precedente s entraine,
+        # et sans cela fit() attendait le premier morceau a chaque epoch (1.3
+        # s). En lancer 4 supprimait l attente mais montait le pic de 1.3 Go
+        # (8 morceaux en preparation a la fois) ; 2 en gardent l essentiel.
+        for index in range(min(kickoff, len(sizes))):
+            self.futures[index] = pool.submit(build, index)
+
+    def __len__(self):
+        return int(self.bounds[-1])
+
+    def _chunk(self, index):
+        for ahead in range(index, min(index + self.lookahead + 1, len(self.bounds) - 1)):
+            if ahead not in self.futures:
+                self.futures[ahead] = self.pool.submit(self.build, ahead)
+        started = time.perf_counter()
+        data = self.futures[index].result()
+        self.waited += time.perf_counter() - started
+        for passed in [k for k in self.futures if k < index]:
+            del self.futures[passed]
+        return data
+
+    def __getitem__(self, key):
+        start, stop = key.start or 0, min(key.stop, len(self))
+        pieces = []
+        index = int(np.searchsorted(self.bounds, start, side="right")) - 1
+        while start < stop:
+            data = self._chunk(index)
+            low = start - self.bounds[index]
+            high = min(stop, self.bounds[index + 1]) - self.bounds[index]
+            pieces.append(data[low:high])
+            start = self.bounds[index] + high
+            index += 1
+        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+
+
+# Lots par appel de fit() dans train_epoch : 64 x 32 = 2048 clips, ~140 Mo
+# convertis par appel a 1000 signes avec le visage. 256 lots (3 appels par
+# epoch au lieu de 12) etaient plus lents : chaque tranche couvrant ~5
+# morceaux d EpochChunks, fit() les attendait (5 s par epoch) et le pic
+# montait de 2.8 Go.
+SPAN_BATCHES = 64
+
+
+def train_epoch(trainer, x, y, batch_size, span=SPAN_BATCHES):
+    """Une epoch d affinage, par tranches de `span` lots donnees a fit().
+
+    fit() sur l epoch entiere la recopiait en un seul tenseur (1.7 Go par
+    epoch a 1000 signes avec le visage) ; nourri par un PyDataset, il creait
+    a chaque epoch un generateur TensorFlow qui gardait l epoch en memoire
+    (2.6 Go de swap en 5 epochs) ; train_on_batch attendait le GPU a chaque
+    lot (31 s par epoch au lieu de ~17). Par tranches, chaque conversion fait
+    ~140 Mo et fit() enchaine les lots dans la tranche.
+
+    x : un tableau ou un EpochChunks. La tranche est un multiple du lot : les
+    lots sont ceux de l epoch, dans son ordre, deja melange par
+    prepared_epochs (shuffle=False ; fit() la remelangeait en plus avant, d ou
+    des resultats equivalents mais plus identiques au bit pres).
+
+    Rend un historique au format de fit() : la precision du signe moyennee
+    sur tous les clips de l epoch, ponderee par la taille des tranches.
+    """
+    step = batch_size * span
+    correct, seen = 0.0, 0
+    for start in range(0, len(x), step):
+        part = slice(start, start + step)
+        target = (tuple(t[part] for t in y) if isinstance(y, (list, tuple))
+                  else y[part])
+        inputs = x[part]
+        history = trainer.fit(inputs, target, batch_size=batch_size, epochs=1,
+                              shuffle=False, verbose=0)
+        correct += float(sign_accuracy(history)) * len(inputs)
+        seen += len(inputs)
+    return types.SimpleNamespace(history={"accuracy": [correct / seen]})
+
+
+class Rows:
+    """Les lignes `index` d un tableau, sans les copier : rows[k] lit
+    base[index[k]]. Le fold d entrainement etait une copie de ~24 500 clips
+    (1.1 Go a 1000 signes avec le visage) ; avec elle le processus passait en
+    swap et chaque epoch prenait 4x plus longtemps. Memes lignes, meme ordre,
+    memes tirages : resultats identiques.
+    """
+
+    def __init__(self, base, index):
+        self.base, self.index = base, index
+
+    def __len__(self):
+        return len(self.index)
+
+    def __getitem__(self, key):
+        return self.base[self.index[key]]
+
+    @property
+    def shape(self):
+        return (len(self.index),) + self.base.shape[1:]
+
+
 class EpochRecord:
     """Ce qu une passe d affinage garde de ses probabilites par epoch quand
     il n y a qu UNE graine, sans specialistes ni BatchNorm remesuree : la
@@ -2116,6 +2317,20 @@ def main():
     parser.add_argument("--lr-floor", type=float, default=0.01,
                         help="avec --lr-schedule cosine : taux final, en part du "
                              "taux de depart")
+    parser.add_argument("--stream-fit", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="entrainer chaque epoch lot par lot (train_epoch), "
+                             "preparee au fil de l eau (EpochChunks), au lieu de fit() "
+                             "sur un tableau qu il recopie en entier. --no-stream-fit : "
+                             "l ancien chemin, identique au bit pres aux runs d avant")
+    parser.add_argument("--cache-eval", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="preparer les entrees de test une fois par fold (par "
+                             "morceaux) plutot qu a chaque epoch : ~3 s par epoch de "
+                             "moins, ~0.8 Go de plus a 1000 signes avec le visage")
+    parser.add_argument("--memory-trace", action="store_true",
+                        help="afficher la memoire (RSS) et son pic a chaque etape "
+                             "(memory_mark) ; Linux seulement")
     parser.add_argument("--oof-top-k", type=int, default=0, metavar="K",
                         help="n enregistrer que les K meilleures reponses par clip "
                              "hors fold (normalisees), au lieu de toutes. 0 = toutes "
@@ -2310,6 +2525,8 @@ def main():
                                with_tips=args.tip_confidence,
                                with_face=args.face)
 
+    memory_mark("chargement", args.memory_trace)
+
     if args.clips_from:
         reference = load_sequences(args.variants, args.clips_from, metadata_only=True)
         allowed = {r["video_id"] for r in reference}
@@ -2368,7 +2585,12 @@ def main():
             parser.error(f"--pair-specialists : {', '.join(unknown)} hors du vocabulaire")
         pair_ids.append((index[names[0]], index[names[1]]))
 
-    features = np.stack([pad_sequence(r["features"]) for r in records])
+    # Rempli sur place : np.stack d une liste de clips deja rembourres en
+    # gardait une seconde copie (1.4 Go a 1000 signes avec le visage).
+    features = np.empty((len(records), MAX_LEN, records[0]["features"].shape[1]),
+                        dtype=np.float32)
+    for position, record in enumerate(records):
+        features[position] = pad_sequence(record["features"])
     labels = np.array([index[r["gloss"]] for r in records], dtype=np.int32)
     signers = np.array([r["signer_id"] for r in records])
 
@@ -2438,6 +2660,9 @@ def main():
         for record in records:
             record.pop("features", None)
             record.pop("meta", None)
+        release_memory()
+    memory_mark(f"tableau features {features.shape} ({features.nbytes >> 20} Mo)",
+                args.memory_trace)
 
     def to_model(batch):
         # Les indices de profondeur se calculent sur la disposition COMPLETE
@@ -2472,7 +2697,7 @@ def main():
     prep_pool = (concurrent.futures.ThreadPoolExecutor(max_workers=args.prep_threads)
                  if args.fast_prep else None)
 
-    def prepared_epochs(x, y, count, classes, rng, extra=None):
+    def prepared_epochs(x, y, count, classes, rng, extra=None, lazy=False):
         """Les `count` epochs d entrainement : lots melanges, augmentes, mis
         en colonnes. `extra` : d autres etiquettes alignees sur x (les
         composantes phonologiques), melangees dans le meme ordre ; la cible
@@ -2493,6 +2718,25 @@ def main():
                 # pas du nombre de fils ni de l ordre ou ils finissent.
                 seeds = rng.integers(0, 2 ** 63, size=PREP_CHUNKS)
                 parts = np.array_split(order, PREP_CHUNKS)
+
+                def built(i):
+                    part = augment_batch_fast(x[parts[i]], np.random.default_rng(seeds[i]),
+                                              layout, args.hand_dropout)
+                    if args.velocity:
+                        part = add_velocity(part)
+                    return to_model(part).astype(np.float32, copy=False)
+
+                if lazy:
+                    # Calcule au fil de fit() (EpochChunks) : memes morceaux,
+                    # memes graines, tires ici dans le meme ordre.
+                    batch = EpochChunks([len(p) for p in parts], built, prep_pool)
+                    target = y[order]
+                    if args.label_smoothing > 0:
+                        target = tf.keras.utils.to_categorical(target, classes)
+                    if extra is not None:
+                        target = [target] + [labels_[order] for labels_ in extra]
+                    timing["prepare"] += time.perf_counter() - started
+                    return batch, target
                 # Chaque morceau ecrit A SA PLACE dans le lot : les assembler
                 # puis les recoller (np.concatenate) doublait le lot en
                 # memoire, 1.2 Go a 1000 signes. float32 : la conversion que
@@ -2563,10 +2807,9 @@ def main():
                 history = specialist.fit(batch_x, batch_y, batch_size=args.batch,
                                          epochs=1, verbose=0)
                 train_curve.append(float(history.history["accuracy"][0]))
-                p = specialist.predict(eval_x, batch_size=1024, verbose=0)[:, 0]
+                p = eval_x.predict(specialist)[:, 0]
                 if args.tta:
-                    p = (p + specialist.predict(mirror_x, batch_size=1024,
-                                                verbose=0)[:, 0]) / 2
+                    p = (p + mirror_x.predict(specialist)[:, 0]) / 2
                 curve.append(p[in_pair])
                 if epoch >= half:
                     tail_sum += p
@@ -2743,30 +2986,39 @@ def main():
                   f"clips {int(train_mask.sum())} -> {int(narrowed.sum())}", flush=True)
             train_mask = narrowed
 
-        train_x, train_y = features[train_mask], labels[train_mask]
+        # Sans copie (Rows) : les clips sont lus dans `features` au besoin.
+        train_x = Rows(features, np.flatnonzero(train_mask))
+        train_y = labels[train_mask]
         train_phonology = ([labels_[train_mask] for labels_ in phonology]
                            if phonology is not None else None)
 
-        test_x, test_y = features[test_mask], labels[test_mask]
+        # Sans copie non plus (Rows) : seules les entrees du modele sont
+        # calculees, par morceaux, a chaque prediction (LazyInputs).
+        test_x = Rows(features, np.flatnonzero(test_mask))
+        test_y = labels[test_mask]
 
-        # float32 : la conversion que Keras fait de toute facon a l entree du
-        # modele ; en float64, les deux copies pesaient 0.6 Go de plus a 1000
-        # signes.
-        eval_x = to_model(add_velocity(test_x) if args.velocity else test_x
-                          ).astype(np.float32, copy=False)
-        mirror_x = mirror(test_x, layout)
-        if args.velocity:
-            mirror_x = add_velocity(mirror_x)
-        mirror_x = to_model(mirror_x).astype(np.float32, copy=False)
+        # Entrees de test calculees par morceaux a chaque prediction
+        # (LazyInputs), en float32 : la conversion que Keras fait de toute
+        # facon a l entree du modele.
+        def model_ready(batch):
+            return to_model(add_velocity(batch) if args.velocity else batch
+                            ).astype(np.float32, copy=False)
+
+        def mirrored_ready(batch):
+            return model_ready(mirror(batch, layout))
+
+        eval_x = LazyInputs(test_x, model_ready, cache=args.cache_eval)
+        mirror_x = LazyInputs(test_x, mirrored_ready, cache=args.cache_eval)
         # 3000 clips d entrainement, ni augmentes ni sous dropout : la
         # precision d entrainement "propre" affichee pendant l affinage. Tirage
         # a part (graine du fold) : le generateur de l entrainement n y est
         # pour rien, donc le run est le meme qu avant.
         seen = np.random.default_rng(10_000 + fold_index).choice(
             len(train_x), min(3000, len(train_x)), replace=False)
-        train_eval_x = to_model(add_velocity(train_x[seen]) if args.velocity
-                                else train_x[seen]).astype(np.float32, copy=False)
+        train_eval_x = LazyInputs(Rows(features, train_x.index[seen]), model_ready,
+                                  cache=args.cache_eval)
         train_eval_y = train_y[seen]
+        memory_mark(f"fold {fold_index} : tableaux du fold", args.memory_trace)
 
         # Un modele par graine ; leurs probabilites sont moyennees. Les
         # graines divergent beaucoup ici (les folds vont de 0.31 a 0.44),
@@ -2998,22 +3250,34 @@ def main():
                               f"epsilon {optimizer.epsilon:.1e}", flush=True)
                 base_lr = float(trainer.optimizer.learning_rate)
                 fine_started = time.perf_counter()
+                phases = {"entrainement": 0.0, "attente des morceaux": 0.0, "evaluation": 0.0}
+                # Epoch preparee au fil de fit() (EpochChunks) des qu elle est
+                # lue lot par lot ; la BatchNorm remesuree, elle, relit
+                # l epoch entiere.
                 for epoch_index, (batch_x, fit_y) in enumerate(prepared_epochs(
                         train_x, train_y, args.epochs, len(glosses), rng,
-                        extra=train_phonology)):
+                        extra=train_phonology,
+                        lazy=args.stream_fit and not norms)):
                     if args.lr_schedule != "constant":
                         trainer.optimizer.learning_rate = fine_tune_lr(
                             base_lr, epoch_index, args.epochs, args.lr_floor,
                             args.lr_schedule, args.lr_cycles, args.lr_cycle_start)
-                    history = trainer.fit(batch_x, fit_y, batch_size=args.batch,
-                                          epochs=1, verbose=0)
+                    phase = time.perf_counter()
+                    if args.stream_fit:
+                        history = train_epoch(trainer, batch_x, fit_y, args.batch)
+                    else:
+                        history = trainer.fit(batch_x, fit_y, batch_size=args.batch,
+                                              epochs=1, verbose=0)
 
-                    probabilities = fresh.predict(eval_x, verbose=0)
+                    phases["entrainement"] += time.perf_counter() - phase
+                    phases["attente des morceaux"] += getattr(batch_x, "waited", 0.0)
+                    phase = time.perf_counter()
+                    probabilities = eval_x.predict(fresh)
                     if args.tta:
                         # L'entrainement traite deja le miroir comme preservant
                         # le label : moyenner avec lui est coherent.
-                        probabilities = probabilities + fresh.predict(
-                            mirror_x, verbose=0)
+                        probabilities = probabilities + mirror_x.predict(fresh)
+                    phases["evaluation"] += time.perf_counter() - phase
                     curve.append(probabilities)
                     # L affinage ne disait rien avant la fin du fold : sur un
                     # grand vocabulaire, une demi-heure sans voir la courbe.
@@ -3025,19 +3289,26 @@ def main():
                         # l autre. Propre pres de 100 % : le modele memorise,
                         # la limite est l information ; nettement en dessous :
                         # il manque de capacite.
-                        clean = np.mean(fresh.predict(train_eval_x, verbose=0)
+                        clean = np.mean(train_eval_x.predict(fresh)
                                         .argmax(axis=1) == train_eval_y)
                         print(f"      affinage e{len(curve)}/{args.epochs}  "
                               f"{np.mean(probabilities.argmax(axis=1) == test_y):.4f}   "
                               f"entrainement : augmente {sign_accuracy(history):.3f}, "
                               f"propre {clean:.3f}", flush=True)
+                        memory_mark(f"fold {fold_index}, epochs jusqu a {len(curve)}",
+                                    args.memory_trace)
+                        if args.memory_trace:
+                            # Temps par epoch de chaque phase, depuis la derniere mesure.
+                            print("    [temps] " + ", ".join(
+                                f"{name} {value / 5:.1f} s" for name, value in phases.items()),
+                                flush=True)
+                            phases.update({name: 0.0 for name in phases})
 
                     if norms:
                         saved = recalibrate_bn(norms, batch_x, args.batch)
-                        recalibrated = fresh.predict(eval_x, verbose=0)
+                        recalibrated = eval_x.predict(fresh)
                         if args.tta:
-                            recalibrated = recalibrated + fresh.predict(
-                                mirror_x, verbose=0)
+                            recalibrated = recalibrated + mirror_x.predict(fresh)
                         restore_bn(norms, saved)
                         recal.append(recalibrated)
 
@@ -3238,7 +3509,8 @@ def main():
         curves = probe_curves = recal_curves = specialist_runs = None
         train_x = test_x = eval_x = mirror_x = tail_probabilities = None
         train_eval_x = None
-        gc.collect()
+        release_memory()
+        memory_mark(f"fold {fold_index} : fin, tableaux liberes", args.memory_trace)
 
     scores = np.array(scores)
     # Moyenne de fin de plateau : lire une seule epoch fait dependre le
@@ -3337,6 +3609,7 @@ def main():
                 "head_units": args.head_units,
                 "head_dropout": args.head_dropout,
                 "batch": args.batch,
+                "stream_fit": args.stream_fit,
                 "batch_scaling": args.batch_scaling if args.batch != args.scale_from else None,
                 "lr_schedule": args.lr_schedule,
                 "lr_floor": args.lr_floor if args.lr_schedule != "constant" else None,

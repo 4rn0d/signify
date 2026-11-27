@@ -995,14 +995,45 @@ was, the 1,000 signs are learnt directly. Fold 1 at 80 epochs: 0.762; the 100
 most frequent signs, answered among those 100 only, 0.903 against 0.913 for
 the dedicated 100-sign model on the same fold — one model covers both.
 
-Memory at 1,000 signs: the k-fold kept every epoch's test probabilities, 2.9
-GB at 120 epochs, and WSL killed the process (11.4 GB of 12) moving to fold 2.
-Four changes, results identical bit for bit (checked): only the accuracy per
-epoch and running sums are kept (`EpochRecord`), each epoch is written in place
-instead of concatenated, test inputs are float32, and a fold's arrays are freed
-before the next is built. Result files keep every probability (138 MB per
-fold at 1,000 signs; `--oof-top-k` would keep the best K), full copies in
-`models/full/`.
+Memory at 1,000 signs, first round: the k-fold kept every epoch's test
+probabilities, 2.9 GB at 120 epochs, and WSL killed the process (11.4 GB of
+12) moving to fold 2. Four changes, results identical bit for bit (checked):
+only the accuracy per epoch and running sums are kept (`EpochRecord`), each
+epoch is written in place instead of concatenated, test inputs are float32,
+and a fold's arrays are freed before the next is built. Result files keep
+every probability (138 MB per fold at 1,000 signs; `--oof-top-k` would keep
+the best K), full copies in `models/full/`.
+
+Second round, when the face widened the input from 155 to 215 columns and the
+run went into swap (one epoch a minute). Measured phase by phase with
+`--memory-trace` (memory, peak per phase, time per phase), fold 1, 10 epochs:
+
+```
+                                  avant (P0)              apres (P8)
+apres chargement et features      3.7 Go                  2.3 Go
+pic pendant les epochs            11.3 Go + 1.2 Go swap   8.9 Go, sans swap
+temps par epoch (regime etabli)   ~60 s                   16.7 s (attente 0, evaluation 2.1 s)
+```
+
+- `malloc_trim` after loading: the cache's 30,000 small arrays, once freed,
+  stayed in malloc's heap (−1.4 GB).
+- No more copies of the clips: training, test and the clean-training sample
+  are row indices into the shared array (`Rows`) (−1.8 GB).
+- The epoch prepared chunk by chunk as fit() reads it (`EpochChunks`): same 16
+  chunks, same seeds, same data; 4 chunks ahead, the first 2 started while the
+  previous epoch trains (−1.7 GB, −3.4 with prefetch; no waiting).
+- Test inputs prepared once per fold and predicted in chunks of 4,096, a
+  multiple of the batch: same batches, same probabilities (−3.6 s per epoch).
+- fit() on spans of 2,048 clips instead of the whole epoch, which it copied
+  into one tensor (−1.7 GB per epoch). The only change that is not exact:
+  fit() no longer reshuffles an epoch already shuffled, so runs are
+  equivalent, not identical bit for bit, to earlier ones (`--no-stream-fit`
+  restores the old path).
+
+Rejected, measured: a `PyDataset` (TensorFlow kept every epoch's generator,
+2.6 GB of swap in 5 epochs), `train_on_batch` (waits for the GPU at every
+batch, 31 s per epoch), spans of 8,192 clips (fit() waited for chunks, +2.8
+GB peak).
 
 ### The learning rate: cyclic
 
