@@ -5,24 +5,31 @@ a webcam, rebuilt on a different dataset. The WLASL notebook stays the record
 of how the pipeline was built and why; this one records what changed when the
 data did.
 
-**Current state (16 November):** a TCN recipe reaches **0.8864 ± 0.0102**
-on 100 signs, signer-disjoint 5-fold, **+2.4 points over the GRU baseline on
-every fold** (§9). A 5-fold now takes 31 minutes instead of ~7 hours (§10).
-The demo and the app's backend still run a 1-seed GRU model for live testing;
-shipping the TCN recipe is the next step (§12).
+**Current state (26 November):** the vocabulary went from 100 to **1,000
+signs**, trained directly without pretraining (§12). On 5 folds the first
+1,000-sign recipe reaches 0.743 (one model) and 0.767 averaged over its last
+epochs; a cyclic learning rate gives +1.2 on every fold. Fold-1 tests since
+then — a wider TCN (256 channels), a 512-unit head and finer phonology
+targets — took fold 1 from 0.794 to **0.824**; the 5-fold confirmation of
+that recipe is next (§14). The 100-sign TCN recipe (0.8864, §9) is the model
+that ships today; the demo now detects signs without a key press (§13).
 
 ```
                                        signes   precision, signeurs jamais vus
 WLASL, meilleure recette (octobre)        50     0.762
 ASL Citizen, GRU de reference (3 nov.)   100     0.8610 ± 0.0073   (0.8626 sur les epochs 11-40)
 ASL Citizen, recette TCN (16 nov.)       100     0.8864 ± 0.0102   +2.4, 5/5 folds, p = 0.002
+ASL Citizen, 1000 signes, taux constant 1000     0.7429 ± 0.0218   (0.7671 moyenne des 30 dernieres)
+ASL Citizen, 1000 signes, taux cyclique 1000     0.7546 ± 0.0236   +1.2, 5/5 folds ; ensemble 0.7641
+fold 1 seul, TCN 256 + phonologie fine  1000     0.8241 (ensemble), contre 0.7945 au depart
 ```
 
 Where to read what: why ASL Citizen and its license (§1), the data (§2), the
 vocabulary (§3), extraction (§4), placing the sign in time (§5-6), the models
 (§7), the GRU baseline and what it took (§8), the TCN recipe (§9), training on
-the GPU and its speed (§10), how every number here is measured (§11), and
-what is still open (§12).
+the GPU and its speed (§10), how every number here is measured (§11), going
+to 1,000 signs (§12), the live demo and the detector question (§13), and what
+is still open (§14).
 ---
 
 ## 1. Why switch
@@ -684,7 +691,7 @@ TCN combine (+ attention, BatchNorm, spatial
 
 ### Phonology in both phases, and 150 pretraining epochs
 
-Besides the sign, the model predicts its six ASL-LEX components (§12 for the
+Besides the sign, the model predicts its six ASL-LEX components (§14 for the
 source): handshape (44 values across target and scaffold), selected fingers
 (9), flexion (7), major location (5), movement (8), sign type (5). Extra
 output heads, weight 0.3 in the loss, masked where ASL-LEX has no value, used
@@ -934,29 +941,236 @@ stay in `models/full/`.
 
 ---
 
-## 12. Open items
+## 12. From 100 to 1,000 signs (23-26 November)
+
+### Extraction: 3.5x faster, and the face kept
+
+Profiled on 20 clips (1,434 frames), the detector already on TensorRT:
+
+```
+etape                       ms par frame
+decodage                        0.7
+trouver la personne (YOLOX)    12.3     54 %
+placer les points (RTMW)        9.8
+total                          22.8     1.6 s par clip
+```
+
+Three changes, each measured before adoption:
+
+- **The person is detected every 5 frames** and its box reused in between;
+  the points are still estimated on every frame. The points move (mean 0.043
+  shoulder widths, 2.1% of keep/drop hand decisions change) but are not
+  worse: the same hands are kept (31.4%) and hand jitter is equal or lower
+  (median 0.0282 against 0.0285), the box no longer wobbling frame to frame.
+- **The pose model runs on batches of 16 frames.** Its input has a free batch
+  dimension that rtmlib never used. Against batch 1: 99% of points identical,
+  the differences on low-confidence points whose maximum hesitates between two
+  peaks, one hand decision changed in 1,758.
+- **Three processes share the GPU** (`--shard i/3`).
+
+```
+                                     frames/s   GPU occupe
+aujourd hui (chaque frame, lot 1)        44
+personne 1 frame sur 5                   75        58 %
+  + 3 processus                         102        81 %
+  + lots de 16, 1 processus              97        41 %
+  + lots de 16, 3 processus             154        81 %   <- retenu
+  + lots de 16, 4 / 5 processus     162 / 164      87 %
+```
+
+The pose model on TensorRT brought nothing (8.6 against 8.8 ms). The **68
+face points** RTMW computes on every frame, and that extraction threw away,
+are now stored too (`face`, `face_scores`, normalised like the body), beside
+the usual 104 columns. `extract.py` keeps its old behaviour by default; the
+new pipeline is `--detect-every 5 --pose-batch 16 --face`, in its own folder,
+`data/asl_citizen/features_v2`: the 1,000 most frequent signs, **30,591
+clips, none failed**, 2.3 GB. One hour was lost to the laptop going to sleep;
+the extraction resumes where it stopped. The demo does not yet detect every 5
+frames (§14).
+
+### Training on 1,000 signs, without pretraining
+
+With 24,500 training clips per fold, broader than the 400-sign scaffold ever
+was, the 1,000 signs are learnt directly. Fold 1 at 80 epochs: 0.762; the 100
+most frequent signs, answered among those 100 only, 0.903 against 0.913 for
+the dedicated 100-sign model on the same fold — one model covers both.
+
+Memory at 1,000 signs: the k-fold kept every epoch's test probabilities, 2.9
+GB at 120 epochs, and WSL killed the process (11.4 GB of 12) moving to fold 2.
+Four changes, results identical bit for bit (checked): only the accuracy per
+epoch and running sums are kept (`EpochRecord`), each epoch is written in place
+instead of concatenated, test inputs are float32, and a fold's arrays are freed
+before the next is built. Result files keep every probability (138 MB per
+fold at 1,000 signs; `--oof-top-k` would keep the best K), full copies in
+`models/full/`.
+
+### The learning rate: cyclic
+
+Fold 1, 120 epochs, the five snapshots the shipped model would average
+(`--snapshots 5`):
+
+```
+                                      un modele   5 instantanes
+taux constant (1e-3)                    0.779        0.798
+cosinus jusqu a 1e-5                    0.784        0.786 (moyenne des 30 dernieres)
+cyclique : 60 constant, 5 x 12          0.789        0.800    dernier instantane seul 0.802
+cyclique, lots de 128 (Malladi)         0.781        0.795    15 % plus rapide : rejete
+```
+
+A constant rate never settles: each state is worse, but they differ, and their
+average works as an ensemble. The cosine settles: each state is better, their
+average adds nothing. Cycles (Snapshot Ensembles, Huang et al. 2017) settle
+five times and restart in between. Batches of 128 with the Malladi rule were
+only 15% faster here (an epoch also evaluates 12,000 test sequences) and lost
+0.5. On 5 folds:
+
+```
+                                plateau (un modele)        dernier   ensemble
+taux constant, 120 epochs       0.7429 ± 0.0218                0.745     0.767 (30 epochs)
+cyclique, 180 epochs            0.7546 ± 0.0236  +1.2, 5/5     0.762     0.764 (5 instantanes)
+```
+
++0.9 to +1.5 on every fold (t = 12.4) for one model; ensembles equal. One
+cyclic model equals the constant rate's ensemble, at a fifth of the cost. 180
+epochs gave nothing over 120 on fold 1 (0.801 against 0.800); 120 it is.
+
+### Capacity, regularisation, finer phonology (fold 1)
+
+The k-fold now prints training accuracy beside the test: on the epoch's
+augmented clips, and on 3,000 training clips without augmentation or dropout
+("clean"), which says whether the model memorises.
+
+```
+                                        ensemble   un modele   entrainement propre
+TCN 128, tete 128 (depart)               0.794       0.786          0.924
+TCN 128, tete 512                        0.803       0.795          0.958
+TCN 256, tete 512                        0.817       0.806          0.985     15 s par epoch
+  + une main masquee (30 %)              0.814       0.804          0.979     rejete
+  + dropout de la tete 0.7               0.810       0.799          0.962     rejete
+  + phonologie fine (17 composantes)     0.824       0.811          0.979     retenu
+```
+
+The 512-unit head (`--head-units`, rebuilt after `build_model` so the
+pretraining caches stay valid) mostly learns faster: +3.2 at epoch 30, +0.9 at
+the end. The wider TCN is the real bottleneck: +1.4. Regularisation does not
+help once training is near 100%: stronger dropout lowers the test with the
+memorisation. Finer phonology does (`--phonology-set fine`): eleven more
+ASL-LEX components, all visible — minor and second location, contact,
+non-dominant handshape, thumb, repetition, flexion and spread changes, ulnar
+rotation. Its lead held through the cycles (+0.7 to +0.9 at epochs 60, 90 and
+120). One fold only; the 5-fold confirmation is open (§14). The face points
+(`--face`: 20 points after the pose block, mirrored left/right, and 20
+fingertip-to-face distances) are under test.
+
+### Where the errors are
+
+From the 5-fold out-of-fold predictions (cyclic, 1,000 signs):
+
+- **The new signs are not harder**: 0.769 for ranks 1-100, ~0.75 for 101-500,
+  ~0.78 for 501-1000. The drop from 100 signs is the number of neighbours.
+- **52% of errors are between signs sharing at least 5 of 7 ASL-LEX features**
+  (3% of random pairs); **21% between signs ASL-LEX codes identically**
+  (BATHROOM/TOILET, EXPERIENCE/EXPERIENCED, HUG/LOVE, SPECIAL/UNIQUE); 6% on
+  numbered variants. 362 of the 1,000 signs share their full coded form with
+  another, in 131 groups.
+- When wrong, the right sign is second 52% of the time, in the top 5 78%.
+- Errors are spread: the 50 most confused pairs hold 16% of them (six pairs
+  held 39% at 100 signs).
+
+Accepting ASL-LEX-identical forms and numbered variants as correct: 0.813.
+Not a ceiling — ASL-LEX is coarse, BYE and TREE share a code — but most of
+what remains is fine detail, hence finer phonology and the face.
+
+---
+
+## 13. The live demo, and the detector question
+
+### Signs detected without a key press
+
+`webcam_demo_rtm.py` now finds the sign itself (`SignTrigger`; `a` switches to
+manual, `--manual` starts there). A sign starts when a wrist rises above the
+person's own rest position and ends after 0.4 s back at rest; the segment goes
+through the same resampling and centring as a recording. A fixed height would
+not work: ASL Citizen clips start with the hands already at stomach height
+(0.61 shoulder widths below the shoulders, median), barely below some signs.
+Calibrated on 1,998 clips: the resting wrist wanders 0.09 at most (p90), a
+sign rises 0.54 above its own rest (median), at least 0.15 in 96%.
+
+Replaying 300 test clips as webcam input (rest, clip, rest), with the 100-sign
+model:
+
+```
+                                    manques   un signe   coupes   top-1
+montee 0.15, duree min 0.3 s           38        255        7     0.857
+montee 0.12, duree min 0.1 s           22        270        8     0.910   <- retenu
+clip entier, sans detection                                       0.980
+```
+
+A detected sign is recognised as well as the whole clip (98%); the losses are
+misses, mostly clips that start with the hands already raised, which a real
+rest avoids. The shipped model saw these clips, so only the comparison counts.
+
+### Validating a learner's sign
+
+For practice mode, out-of-fold, 100 signs: first choice 0.897; first or at
+least 30% 0.929; first or 20% 0.942; top 2 0.967. A random wrong sign is
+accepted under 0.3% of the time at any threshold; the look-alike is the
+problem (GOOD accepted for THANK-YOU: 32% at 45%, 65% at 30%, 97% in the top
+2). Counting numbered variants and the two ASL-LEX-identical pairs
+(HUG/LOVE, LET-ME-SEE/WE-WILL-SEE) as one: 0.929. Product decisions, §14.
+
+### Two things that did not work (100 signs)
+
+- **Pair specialists** (`--pair-specialists`): a copy of the model fine-tuned
+  on each confused pair, deciding when the pair is the top two. 0.8878 to
+  0.8874. The specialists learn their training signers (HUG/LOVE 56% to 79%)
+  but stay at chance on new ones: identical forms carry no signal to learn.
+- **BatchNorm recalibration**, measured on 5 folds: +0.11 (0.8878 to 0.8889,
+  4 folds of 5, t = 1.95). Free at inference, so `train_final.py` applies it
+  by default and cites that run (`aslc_kfold_tcn_recal.json`).
+
+### RTMPose, MediaPipe, and the rest
+
+Live, MediaPipe Holistic places fingers better but falls apart when the hands
+touch. 20 of the 100 signs have touching hands (19% of clips), and the RTMPose
+model does best on exactly those (0.939, against 0.879 for one-handed signs).
+`webcam_compare_viewer.py` shows RTMPose, RTMPose plus a dedicated hand model,
+and MediaPipe side by side on the same frame. Measured: MediaPipe 19 ms per
+frame on the CPU (face included) against 35 ms for RTMPose on CUDA; extraction
+at 80 frames/s with 14 processes. The dedicated hand model and the
+`performance` mode had already been rejected live in the WLASL phase
+(`WLASL.md` §7.4); the hand model's confidence here (median 0.23) reproduces
+it (0.236). RTMW is the best published real-time whole-body model (hand AP
+61.0 at 256x192, 66.4 at 384x288); Sapiens is far too heavy for live use and
+non-commercial. A two-stream model, RTMPose and MediaPipe hands side by side,
+is the open alternative (§14).
+
+---
+
+## 14. Open items
 
 In order of priority:
 
-1. **Ship the TCN recipe.** `train_final.py` defaults to the GRU baseline's
-   recipe (`--readout attention`, `--gate-pretrain`, 60 pretraining epochs),
-   cites `models/aslc_kfold_baseline.json`, refuses to start when its options
-   differ from the recipe the cited k-fold measured, and stops after 10
-   pretraining epochs if accuracy is still under 5x chance. It must learn the
-   TCN options, the phonology heads, the pretraining batch and Adam scaling and
-   the fast preparation, then cite `models/aslc_kfold_tcn_xla_5fold.json`. The
-   demo and the backend run a 1-seed GRU model for live testing (3 November);
-   they load the saved `.keras` files, which carry their architecture (save
-   and reload checked for the TCN, §7), but have not run a TCN yet. For
-   testing, `src/asl_citizen/make_sign_sheet.py` writes a local page of the
-   target signs, two ASL Citizen clips each, never to be shared (license).
-2. **Live testing remains the binding risk**, as in the WLASL phase. Every
+1. **Confirm the 1,000-sign recipe on 5 folds**: TCN 256 channels, head 512,
+   fine phonology, cyclic rate (60 constant epochs, then 5 cycles of 12), and
+   the face if fold 1 shows a gain. About 2.5-3 hours.
+2. **Ship a 1,000-sign model.** `train_final.py` ships the 100-sign TCN recipe
+   (with BatchNorm recalibration). It must learn the cyclic rate and its
+   snapshot rule (cycle ends), the wider head, fine phonology and the face,
+   without pretraining. The demo must detect the person every 5 frames, as
+   `features_v2` was extracted, and build the face columns. BatchNorm
+   recalibration at 1,000 signs is unmeasured: its k-fold path still keeps
+   every epoch's probabilities, which no longer fit in memory.
+3. **Live testing remains the binding risk**, as in the WLASL phase. Every
    number here comes from held-out ASL Citizen signers.
-3. **The confusion matrix**, now possible from the final recipe's per-clip
-   predictions: the seven pointing signs predicted in §3, and whether numbered
-   twins (`EAT1`/`EAT2`) should be **displayed merged** ("EAT"; not built).
-4. **Data questions left to a k-fold**:
-   - the hand threshold: gating at 0.7 keeps 30% of hand slots here against
+4. **App decisions**: numbered variants and ASL-LEX-identical synonyms
+   (BATHROOM/TOILET...) displayed and accepted as one sign; the validation
+   rule (first choice or at least 20-30%, §13).
+5. **Pretraining on all of ASL Citizen** (2,731 signs): about 52,800 more
+   clips, 7-9 hours with the optimised extractor; broader pretraining is the
+   one lever that clearly paid on WLASL (+3.4).
+6. **Data questions left to a k-fold**:
+   - the hand threshold: gating at 0.7 keeps 30-36% of hand slots here against
      43% on WLASL. Plausible — resting hands are out of frame and most signs
      are one-handed — but 0.7 was tuned on WLASL;
    - clips under 24 fps (2.6%, P49 alone 1,205 of them) are resampled with
@@ -964,31 +1178,28 @@ In order of priority:
      them;
    - tempo: time-warp covers 0.8-1.25x against a real 2-3x spread between
      signers; widening to about 0.6-1.7x (§6).
-5. **The signers' brief (`RECORDING.md`) is obsolete**: it describes the 50
+7. **The signers' brief (`RECORDING.md`) is obsolete**: it describes the 50
    WLASL words and WLASL variants. It needs the new vocabulary and new
    reference clips — and the license forbids distributing ASL Citizen videos,
    so sending signers clips from the dataset is not an option. ASL-LEX
    publishes its own video for each sign under CC BY-NC, which may serve; not
    yet checked.
-6. **Later, if accuracy needs more**:
-   - the ST-GCN (§7), affordable now that a fold takes minutes; then learned
-     graph connections (an adaptive graph), since handshapes such as F or O
-     hinge on the thumb tip touching the index tip, which the skeleton does
-     not connect;
+8. **Later, if accuracy needs more**:
+   - RTMPose and MediaPipe hands as two streams, the model choosing (§13);
+   - the ST-GCN (§7); then learned graph connections (an adaptive graph),
+     since handshapes such as F or O hinge on the thumb tip touching the index
+     tip, which the skeleton does not connect;
    - skeleton streams (one model on joints, one on bones, one on motion,
      votes averaged), the standard skeleton recipe — not the WLASL velocity
      test (-1.4), which added columns to a single model;
-   - pretraining on all of ASL Citizen (2,731 signs, 83,399 clips, against 400
-     signs): breadth is the one lever that clearly paid on WLASL (+3.4); about
-     a day and a half of extraction with two processes on the GPU;
    - the official splits, to compare with the published baseline, which
-     covers all 2,731 signs, not 100.
+     covers all 2,731 signs.
 
    Not pursued: self-supervised masked-pose pretraining (meant for scarce
-   labels; there are 83,000 labelled clips), and what was already tested or
-   set aside — face, 3D, a dedicated hand model. The phonology source cited
-   in planning (Kezar, Thomason & Sehyr, *Improving Sign Recognition with
+   labels; there are 83,000 labelled clips), 3D (RTMW3D's hand depth is
+   unusable, `WLASL.md` §7.4), and a dedicated hand model. The phonology source
+   cited in planning (Kezar, Thomason & Sehyr, *Improving Sign Recognition with
    Phonology*, 2023) was quoted from memory and not checked.
-7. **Environment fragility**: any `pip install` depending on `onnxruntime`
+9. **Environment fragility**: any `pip install` depending on `onnxruntime`
    reinstalls the CPU build over the GPU one. The repair is in §4; the
    extractor refuses to run in that state, the demo only prints a warning.
