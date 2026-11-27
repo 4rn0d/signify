@@ -1,9 +1,12 @@
 """Demo webcam pour la reconnaissance de mots, features RTMPose.
 
-Meme principe que webcam_demo_words.py : on enregistre une fenetre de ~2.8 s
-a la demande, puis on classe la sequence entiere. On ne classe pas en
-continu, car segmenter un flux de signes est un probleme a part — savoir OU
-commence et finit un signe est plus dur que de reconnaitre le signe.
+Par defaut le signe est detecte SANS touche (SignTrigger) : il commence
+quand une main quitte la position de repos de la personne, finit quand elle
+y revient, et la sequence est alors classee entiere. Un signe isole, entre
+deux repos, comme les clips du dataset ; on ne classe toujours pas un flux
+continu de signes enchaines, car savoir OU commence et finit un signe au
+milieu d une phrase est plus dur que de reconnaitre le signe. ESPACE
+enregistre une fenetre de ~2.8 s a la main, comme avant (--manual, ou a).
 
 Point critique : les features viennent de frame_features() importee de
 extract_rtmpose.py, la fonction meme qui a produit l entrainement. Les
@@ -63,7 +66,8 @@ import timebase
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # La fiche ASL Citizen remplace la fiche WLASL des qu elle existe : c est le
 # modele de la phase en cours. --card force l une ou l autre.
-CARDS = [os.path.join(PROJECT_ROOT, "models", "aslc_gru_rtmpose.meta.json"),
+CARDS = [os.path.join(PROJECT_ROOT, "models", "aslc_tcn_rtmpose.meta.json"),
+         os.path.join(PROJECT_ROOT, "models", "aslc_gru_rtmpose.meta.json"),
          os.path.join(PROJECT_ROOT, "models", "wlasl", "wlasl_gru_rtmpose.meta.json")]
 META_PATH = next((c for c in CARDS if os.path.exists(c)), CARDS[-1])
 
@@ -521,7 +525,116 @@ def classify(predict, samples, classes, centred=False):
     return [(classes[i], float(probabilities[i])) for i in order]
 
 
-def run(camera=0, mode="balanced", tensorrt=None):
+# Detection automatique d un signe, sans touche. Mesure sur 1 998 clips ASL
+# Citizen, en largeurs d epaules : au repos, le poignet le plus haut bouge de
+# 0.09 au plus sur 5 frames (p90) ; pendant un signe, il monte de 0.54 en
+# mediane au-dessus de la position de repos du signeur, et d au moins 0.15
+# dans 96 % des signes. 99 % des signes durent moins de 4.7 s.
+#
+# Reglage choisi en rejouant 300 clips de test (repos, clip, repos) :
+#   montee 0.15, duree min 0.3 s : 38 signes manques, top-1 85.7 %
+#   montee 0.12, duree min 0.1 s : 22 manques,        top-1 91.0 %
+# Quand un signe est detecte, il est reconnu comme sur le clip entier (98 %).
+# Les manques restants commencent pour la plupart mains deja levees : le
+# replay prend la 1re frame pour le repos, plus severe que le direct.
+AUTO_START_RISE = 0.12   # une main monte de 0.12 au-dessus du repos : le signe commence
+AUTO_END_RISE = 0.08     # elle redescend sous 0.08 (hysteresis) ...
+AUTO_END_HOLD = 0.4      # ... pendant 0.4 s : le signe est fini (0.6 : rien de mieux)
+AUTO_CONFIRM = 3         # frames au-dessus du seuil avant de declencher
+AUTO_MIN_SIGN = 0.1      # plus court : un geste parasite, ignore (0.3 jetait des vrais signes)
+AUTO_MAX_SIGN = 5.0      # plus long : on classe quand meme
+AUTO_PREROLL = 0.4       # secondes gardees avant le declenchement
+AUTO_BASELINE = 2.0      # secondes de repos qui fixent la position de repos
+AUTO_CALIBRATE = 0.8     # repos minimal avant le premier signe
+# Les poignets dans le vecteur brut : 5e et 6e points de POSE_KEYPOINTS, y.
+WRIST_Y = (timebase.POSE_START + 2 * 5 + 1, timebase.POSE_START + 2 * 6 + 1)
+
+
+class SignTrigger:
+    """Detecte un signe sans touche : une main quitte le repos, puis y revient.
+
+    Le repos est celui de la PERSONNE, mesure en continu tant qu elle ne
+    signe pas (mediane du poignet le plus haut sur 2 s). Une hauteur fixe ne
+    marcherait pas : au debut des clips ASL Citizen les mains sont deja a
+    hauteur du ventre (0.61 largeur d epaules sous les epaules en mediane), a
+    peine plus bas que le haut de certains signes.
+
+    Les poignets viennent de la pose, que le filtrage des mains ne touche
+    pas : le declenchement marche meme quand une main est ecartee.
+
+    Le segment rendu va de AUTO_PREROLL s avant le declenchement a la fin du
+    repos qui le cloture, comme un clip du dataset (repos, signe, repos) ;
+    model_input y centre ensuite la fenetre sur le mouvement, comme a
+    l entrainement.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.state = "calibrage"
+        self.rest = deque()       # (t, hauteur) au repos
+        self.preroll = deque()    # (t, vecteur) des dernieres AUTO_PREROLL s
+        self.segment = []
+        self.above = 0
+        self.baseline = None
+        self.rise = 0.0
+        self.started = 0.0
+        self.quiet_since = None
+
+    @staticmethod
+    def height(vector):
+        """Le poignet le plus haut, en largeurs d epaules (y vers le bas)."""
+        return float(min(vector[WRIST_Y[0]], vector[WRIST_Y[1]]))
+
+    def update(self, t, vector, person):
+        """Une frame. Rend le segment (liste de (t, vecteur)) quand un signe finit."""
+        y = self.height(vector) if person else None
+        if self.state == "signe":
+            self.segment.append((t, vector))
+            # Personne perdue en plein signe : compte comme un retour au repos.
+            self.rise = self.baseline - y if y is not None else 0.0
+            if self.rise < AUTO_END_RISE:
+                if self.quiet_since is None:
+                    self.quiet_since = t
+            else:
+                self.quiet_since = None
+            ended = (self.quiet_since is not None
+                     and t - self.quiet_since >= AUTO_END_HOLD)
+            if ended or t - self.started >= AUTO_MAX_SIGN:
+                segment = self.segment
+                length = (self.quiet_since or t) - self.started
+                self.state, self.segment, self.above = "repos", [], 0
+                self.preroll.clear()
+                return segment if length >= AUTO_MIN_SIGN else None
+            return None
+
+        if not person:
+            self.above = 0
+            return None
+        self.preroll.append((t, vector))
+        while t - self.preroll[0][0] > AUTO_PREROLL:
+            self.preroll.popleft()
+        if self.baseline is not None:
+            self.rise = self.baseline - y
+            self.above = self.above + 1 if self.rise >= AUTO_START_RISE else 0
+            if self.above >= AUTO_CONFIRM:
+                self.state, self.started, self.quiet_since = "signe", t, None
+                self.segment = list(self.preroll)
+                return None
+        if self.above == 0:
+            # Seules les frames sous le seuil font la position de repos : une
+            # main qui monte n entraine pas la reference avec elle.
+            self.rest.append((t, y))
+            while t - self.rest[0][0] > AUTO_BASELINE:
+                self.rest.popleft()
+            if self.rest[-1][0] - self.rest[0][0] >= AUTO_CALIBRATE:
+                self.baseline = float(np.median([h for _, h in self.rest]))
+                self.state = "repos"
+        return None
+
+
+def run(camera=0, mode="balanced", tensorrt=None, auto=True):
     predict, meta, layout, confidence = load_model()
     classes = meta["classes"]
     expected = meta.get("expected_accuracy") or {}
@@ -556,7 +669,10 @@ def run(camera=0, mode="balanced", tensorrt=None):
     print(f"Modele : {meta['num_classes']} signes, {meta['feature_dim']} dimensions, "
           f"precision attendue {expected.get('mean', '?')} "
           f"(+-{expected.get('std', '?')}, validation croisee par signeur)")
-    print("ESPACE : enregistrer  |  l : squelette  |  q : quitter")
+    print("Detection automatique : signe, le resultat s affiche quand tes mains "
+          "reviennent au repos.")
+    print("a : auto / manuel  |  ESPACE : enregistrer a la main  |  "
+          "l : squelette  |  q : quitter")
     print(f"\nSignes connus :\n  {', '.join(classes)}\n")
 
     capture = Camera(camera)
@@ -565,6 +681,7 @@ def run(camera=0, mode="balanced", tensorrt=None):
         return
 
     smoother = Smoother()
+    trigger = SignTrigger()
     times = deque(maxlen=30)
     recording = False
     started_at = 0.0
@@ -623,6 +740,28 @@ def run(camera=0, mode="balanced", tensorrt=None):
                         results_top = []
                     sequence = []
 
+            if auto and not recording:
+                was_signing = trigger.state == "signe"
+                segment = trigger.update(captured_at, vector, person)
+                if trigger.state == "signe" and not was_signing:
+                    results_top = []
+                if segment is not None:
+                    duration = segment[-1][0] - segment[0][0]
+                    print(f"  signe detecte : {len(segment)} frames en "
+                          f"{duration:.2f}s ({len(segment) / max(duration, 1e-6):.1f} fps)")
+                    results_top = classify(predict, segment, classes, centred)
+                label, colour = {
+                    "calibrage": ("AUTO  mains au repos...", COLOR_DIM),
+                    "repos": ("AUTO  pret", COLOR_OK),
+                    "signe": ("AUTO  signe en cours", COLOR_REC)}[trigger.state]
+                cv2.putText(frame, label, (14, 36), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.7, colour, 2, cv2.LINE_AA)
+                if trigger.baseline is not None:
+                    # Jauge : montee de la main ; le trait marque le seuil.
+                    level = max(0.0, min(trigger.rise / (2 * AUTO_START_RISE), 1.0))
+                    cv2.rectangle(frame, (14, 46), (14 + int(200 * level), 54), colour, -1)
+                    cv2.line(frame, (114, 42), (114, 58), COLOR_DIM, 1)
+
             if results_top:
                 lines = []
                 for rank, (word, score) in enumerate(results_top):
@@ -632,8 +771,8 @@ def run(camera=0, mode="balanced", tensorrt=None):
                                   colour, scale))
                 draw_panel(frame, lines, "top 5")
             elif not recording:
-                hint = ("ESPACE pour enregistrer" if person
-                        else "place-toi dans le cadre (buste visible)")
+                hint = (("signe quand tu veux" if auto else "ESPACE pour enregistrer")
+                        if person else "place-toi dans le cadre (buste visible)")
                 draw_panel(frame, [(hint, COLOR_OK if person else COLOR_REC, 0.7)])
 
             fps = 1.0 / max(np.mean(times), 1e-6)
@@ -649,11 +788,18 @@ def run(camera=0, mode="balanced", tensorrt=None):
                 break
             if key == ord("l"):
                 show_skeleton = not show_skeleton
+            if key == ord("a"):
+                auto = not auto
+                trigger.reset()
+                print(f"detection automatique {'activee' if auto else 'desactivee'}")
             if key == ord(" ") and not recording and person:
                 recording = True
                 started_at = time.time()
                 sequence = []
                 results_top = []
+                # Un enregistrement manuel coupe le signe en cours et repart
+                # d une position de repos neuve.
+                trigger.reset()
     finally:
         capture.release()
         cv2.destroyAllWindows()
@@ -677,8 +823,11 @@ if __name__ == "__main__":
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--mode", default="balanced",
                         choices=("performance", "lightweight", "balanced"))
+    parser.add_argument("--manual", action="store_true",
+                        help="demarrer sans la detection automatique (ESPACE "
+                             "pour enregistrer, comme avant) ; touche a pour basculer")
     args = parser.parse_args()
     if args.card:
         META_PATH = args.card
     print(f"Fiche : {os.path.relpath(META_PATH, PROJECT_ROOT)}")
-    run(args.camera, args.mode, tensorrt=args.tensorrt)
+    run(args.camera, args.mode, tensorrt=args.tensorrt, auto=not args.manual)

@@ -23,6 +23,7 @@ import html
 import json
 import os
 import random
+import urllib.parse
 
 import cv2
 
@@ -80,8 +81,12 @@ def main():
         entry = lex.get(sign["code"], {})
         meaning = entry.get("SignBankEnglishTranslations") or entry.get("EntryID", "")
         hints = " · ".join(f"{label} {entry[key]}" for key, label in HINTS if entry.get(key))
+        # Chemin RELATIF a la page : les chemins absolus ("file:///C:/...")
+        # ont casse toutes les videos quand data/asl_citizen est passe sous
+        # model/. Page et videos vivent dans le meme dossier, et bougent ensemble.
+        here = os.path.dirname(OUTPUT)
         videos = "".join(
-            f'<video src="{html.escape("file:///" + p.replace(os.sep, "/"))}" '
+            f'<video src="{html.escape(urllib.parse.quote(os.path.relpath(p, here).replace(os.sep, "/")))}" '
             f'controls loop muted preload="metadata"></video>' for p in chosen)
         search = html.escape(f'{sign["gloss"]} {meaning}'.lower())
         cards.append(

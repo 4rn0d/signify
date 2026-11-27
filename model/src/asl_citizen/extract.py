@@ -46,8 +46,9 @@ from gpu_setup import enable_cuda_dlls  # noqa: E402
 enable_cuda_dlls()
 
 import extract_rtmpose  # noqa: E402
-from extract_rtmpose import (FEATURE_DIM, HAND_POINTS, frame_features,  # noqa: E402
-                             hand_confidences, hand_point_confidences)
+from extract_rtmpose import (COCO_LEFT_SHOULDER, COCO_RIGHT_SHOULDER,  # noqa: E402
+                             FEATURE_DIM, HAND_POINTS, POSE_SCORE_THRESHOLD,
+                             frame_features, hand_confidences, hand_point_confidences)
 from webcam_demo_rtm import use_tensorrt  # noqa: E402
 
 CITIZEN = os.path.join(PROJECT_ROOT, "data", "asl_citizen", "ASL_Citizen")
@@ -56,6 +57,11 @@ FEATURES_DIR = os.path.join(PROJECT_ROOT, "data", "asl_citizen", "features")
 REPORT = os.path.join(PROJECT_ROOT, "data", "asl_citizen", "extract_report.json")
 
 MIN_DETECT_RATIO = 0.3
+
+# COCO-WholeBody : les 68 points du visage. RTMW les calcule a chaque frame ;
+# l extraction d origine les jetait.
+FACE = slice(23, 91)
+FACE_POINTS = 68
 
 
 def parse_ranks(text):
@@ -90,27 +96,74 @@ def load_clips(low, high):
     return clips
 
 
-def frame_vector(model, frame):
-    """Exactement ce que Source.process de la demo calcule, avant filtrage."""
-    height, width = frame.shape[:2]
-    keypoints, scores = model(frame)
-    if len(keypoints) == 0:
+def face_features(points, confidence):
+    """Les 68 points du visage dans le repere des features : origine au milieu
+    des epaules, echelle = largeur d epaules, comme frame_features. Zeros si
+    les epaules ne sont pas vues, comme le reste de la frame."""
+    empty = (np.zeros((FACE_POINTS, 2), np.float32), np.zeros(FACE_POINTS, np.float32))
+    if min(confidence[COCO_LEFT_SHOULDER], confidence[COCO_RIGHT_SHOULDER]) < POSE_SCORE_THRESHOLD:
+        return empty
+    left = np.asarray(points[COCO_LEFT_SHOULDER], dtype=np.float64)
+    right = np.asarray(points[COCO_RIGHT_SHOULDER], dtype=np.float64)
+    scale = float(np.linalg.norm(left - right))
+    if scale < 1e-6:
+        return empty
+    origin = (left + right) / 2.0
+    return (((np.asarray(points[FACE], dtype=np.float64) - origin) / scale).astype(np.float32),
+            np.asarray(confidence[FACE], dtype=np.float32))
+
+
+def frame_record(points, confidence, width, height):
+    """Exactement ce que Source.process de la demo calcule, avant filtrage,
+    plus le visage. points None : personne trouvee sur cette frame."""
+    if points is None:
         return (np.zeros(FEATURE_DIM, dtype=np.float32), (0.0, 0.0),
                 np.zeros(HAND_POINTS * 2, dtype=np.float32), (0.0, 0.0),
-                False, False)
-    points = np.asarray(keypoints)[0]
-    confidence = np.asarray(scores)[0]
+                False, False, None)
     vector, found = frame_features(points, confidence, width, height)
     return (vector, hand_confidences(confidence),
             hand_point_confidences(confidence),
             getattr(frame_features, "last_inside", (0.0, 0.0)),
-            getattr(frame_features, "last_conflict", False), found)
+            getattr(frame_features, "last_conflict", False), found,
+            face_features(points, confidence))
 
 
-def process(model, clip, detector):
+def pose_batch(pose_model, frames, boxes):
+    """Le modele de pose sur plusieurs frames en UN appel : son entree a une
+    dimension de lot libre ('batch'), et rtmlib ne l exploite pas. Memes
+    pretraitement et post-traitement que rtmlib image par image. Mesure sur
+    12 clips contre le lot de 1 : 99 % des points identiques, les ecarts sur
+    des points de faible confiance (le maximum hesite entre deux pics), une
+    decision de main gardee/ecartee changee sur 1758."""
+    prepared = [pose_model.preprocess(f, b) for f, b in zip(frames, boxes)]
+    batch = np.stack([np.ascontiguousarray(p[0].transpose(2, 0, 1), dtype=np.float32)
+                      for p in prepared])
+    session = pose_model.session
+    outputs = session.run([o.name for o in session.get_outputs()],
+                          {session.get_inputs()[0].name: batch})
+    results = []
+    for i, (_, center, scale) in enumerate(prepared):
+        keypoints, scores = pose_model.postprocess([o[i:i + 1] for o in outputs],
+                                                   center, scale)
+        results.append((np.asarray(keypoints)[0], np.asarray(scores)[0]))
+    return results
+
+
+def process(model, clip, detector, out_dir=FEATURES_DIR, every=1, batch_size=1,
+            face=False):
+    """Un clip. every : la PERSONNE est cherchee toutes les `every` frames et sa
+    boite reutilisee entre deux (les points, eux, sont estimes a chaque
+    frame). batch_size : frames par appel du modele de pose. Avec 1 et 1,
+    exactement l extraction d origine.
+
+    Mesure sur 20 clips, chercher la personne 1 frame sur 5 : memes mains
+    gardees (31.4 %), gigue des mains egale ou un peu plus basse (0.0282
+    contre 0.0285 largeur d epaules). La demo doit alors chercher la personne
+    au meme rythme.
+    """
     stem = os.path.splitext(clip["file"])[0]
-    os.makedirs(FEATURES_DIR, exist_ok=True)
-    out = os.path.join(FEATURES_DIR, f"{stem}.npz")
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, f"{stem}.npz")
     if os.path.exists(out):
         return "cached", None
 
@@ -119,8 +172,20 @@ def process(model, clip, detector):
         return "unreadable", None
     fps = capture.get(cv2.CAP_PROP_FPS)
 
-    vectors, scores, points, insides, conflicts, stamps = [], [], [], [], [], []
-    detected = 0
+    rows, stamps, pending = [], [], []
+    box, last_detect = None, 0
+
+    def flush():
+        if not pending:
+            return
+        results = pose_batch(model.pose_model, [p[1] for p in pending],
+                             [p[2] for p in pending])
+        # Dans l ordre des frames : frame_features garde l etat de la
+        # derniere frame (last_inside, last_conflict).
+        for (position, frame, _), (points, confidence) in zip(pending, results):
+            rows[position] = frame_record(points, confidence, frame.shape[1], frame.shape[0])
+        pending.clear()
+
     index = 0
     try:
         while True:
@@ -131,25 +196,37 @@ def process(model, clip, detector):
             stamp = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
             if stamp <= 0.0 and index > 0 and fps > 0:
                 stamp = index / fps
-            vector, score, point, inside, conflict, found = frame_vector(model, frame)
-            vectors.append(vector)
-            scores.append(score)
-            points.append(point)
-            insides.append(inside)
-            conflicts.append(conflict)
             stamps.append(stamp)
-            detected += bool(found)
+            if box is None or index - last_detect >= every:
+                found = model.det_model(frame)
+                box = found[0] if len(found) else None
+                last_detect = index
+            if box is None:
+                rows.append(frame_record(None, None, frame.shape[1], frame.shape[0]))
+            else:
+                rows.append(None)
+                pending.append((len(rows) - 1, frame, box))
+                if len(pending) >= batch_size:
+                    flush()
             index += 1
+        flush()
     except Exception as error:
         return "error", f"{type(error).__name__}: {str(error)[:90]}"
     finally:
         capture.release()
 
-    if not vectors:
+    if not rows:
         return "no_frames", None
-    ratio = detected / len(vectors)
+    ratio = sum(bool(r[5]) for r in rows) / len(rows)
     if ratio < MIN_DETECT_RATIO:
         return "no_person", round(ratio, 2)
+
+    extra = {}
+    if face:
+        empty = (np.zeros((FACE_POINTS, 2), np.float32), np.zeros(FACE_POINTS, np.float32))
+        faces = [r[6] if r[6] is not None else empty for r in rows]
+        extra = {"face": np.stack([f[0] for f in faces]),
+                 "face_scores": np.stack([f[1] for f in faces])}
 
     # Ecriture ATOMIQUE : un processus interrompu en pleine ecriture laissait
     # un .npz tronque, que la reprise prenait pour un clip fini (elle saute
@@ -159,27 +236,30 @@ def process(model, clip, detector):
     partial = out + ".tmp"
     with open(partial, "wb") as handle:
         np.savez_compressed(
-        handle,
-        features=np.array(vectors, dtype=np.float32),
-        stamps=np.array(stamps, dtype=np.float64),
-        hand_scores=np.array(scores, dtype=np.float32),
-        hand_point_scores=np.array(points, dtype=np.float32),
-        hand_inside=np.array(insides, dtype=np.float32),
-        hand_conflict=np.array(conflicts, dtype=bool),
-        hand_threshold=extract_rtmpose.HAND_SCORE_THRESHOLD,
-        raw_mode=True,
-        detector=detector,
-        gloss=clip["gloss"],
-        asl_lex_code=clip["code"],
-        signer_id=clip["signer_id"],
-        video_id=stem,
-        split=clip["split"],
-        rank=clip["rank"],
-        fps=fps,
-        detect_ratio=ratio,
-    )
+            handle,
+            features=np.array([r[0] for r in rows], dtype=np.float32),
+            stamps=np.array(stamps, dtype=np.float64),
+            hand_scores=np.array([r[1] for r in rows], dtype=np.float32),
+            hand_point_scores=np.array([r[2] for r in rows], dtype=np.float32),
+            hand_inside=np.array([r[3] for r in rows], dtype=np.float32),
+            hand_conflict=np.array([r[4] for r in rows], dtype=bool),
+            hand_threshold=extract_rtmpose.HAND_SCORE_THRESHOLD,
+            raw_mode=True,
+            detector=detector,
+            detect_every=every,
+            pose_batch=batch_size,
+            gloss=clip["gloss"],
+            asl_lex_code=clip["code"],
+            signer_id=clip["signer_id"],
+            video_id=stem,
+            split=clip["split"],
+            rank=clip["rank"],
+            fps=fps,
+            detect_ratio=ratio,
+            **extra,
+        )
     os.replace(partial, out)
-    return "ok", len(vectors)
+    return "ok", len(rows)
 
 
 def build_model(tensorrt=True):
@@ -236,9 +316,26 @@ def main():
     parser.add_argument("--no-trt", action="store_true",
                         help="detecteur sur CUDA ; la demo devra alors tourner "
                              "SANS --trt pour rester identique")
+    parser.add_argument("--out", default=FEATURES_DIR,
+                        help="dossier de sortie. Un autre reglage (--detect-every, "
+                             "--pose-batch, --face) va dans un AUTRE dossier : deux "
+                             "pipelines melanges dans un dossier ne se distinguent "
+                             "plus qu en ouvrant chaque fichier.")
+    parser.add_argument("--detect-every", type=int, default=1, metavar="N",
+                        help="chercher la personne toutes les N frames et garder sa "
+                             "boite entre deux ; les points restent estimes a "
+                             "chaque frame. 5 : ~1.75x plus rapide, memes mains "
+                             "gardees, gigue egale (voir process)")
+    parser.add_argument("--pose-batch", type=int, default=1, metavar="B",
+                        help="frames par appel du modele de pose (pose_batch). 16 "
+                             "avec 3 processus : 154 frames/s contre 44")
+    parser.add_argument("--face", action="store_true",
+                        help="garder aussi les 68 points du visage (face, "
+                             "face_scores), a cote des 104 colonnes habituelles")
     args = parser.parse_args()
 
-    os.makedirs(FEATURES_DIR, exist_ok=True)
+    out_dir = os.path.abspath(args.out)
+    os.makedirs(out_dir, exist_ok=True)
     clips = load_clips(*parse_ranks(args.ranks))
     shard, shards = (int(x) for x in args.shard.split("/"))
     # Un sur n dans l ordre des rangs : chaque processus avance lui aussi des
@@ -250,13 +347,18 @@ def main():
         clips = clips[:args.limit]
     # Un rapport par processus : plusieurs processus reecrivant le meme
     # fichier s effaceraient l un l autre.
-    report_path = (REPORT if shards == 1
-                   else REPORT.replace(".json", f"_shard{shard}of{shards}.json"))
+    base_report = (REPORT if out_dir == os.path.abspath(FEATURES_DIR)
+                   else os.path.join(os.path.dirname(out_dir),
+                                     f"extract_report_{os.path.basename(out_dir)}.json"))
+    report_path = (base_report if shards == 1
+                   else base_report.replace(".json", f"_shard{shard}of{shards}.json"))
     if args.reverse:
         report_path = report_path.replace(".json", "_reverse.json")
 
     model, detector = build_model(tensorrt=not args.no_trt)
-    print(f"{len(clips)} clips, rangs {args.ranks}, detecteur {detector}", flush=True)
+    print(f"{len(clips)} clips, rangs {args.ranks}, detecteur {detector}, personne "
+          f"toutes les {args.detect_every} frames, lots de {args.pose_batch}"
+          f"{', visage' if args.face else ''} -> {out_dir}", flush=True)
 
     report = {}
     if os.path.exists(report_path):
@@ -266,7 +368,8 @@ def main():
     started = time.time()
     done = 0
     for position, clip in enumerate(clips, 1):
-        status, detail = process(model, clip, detector)
+        status, detail = process(model, clip, detector, out_dir, args.detect_every,
+                                 args.pose_batch, args.face)
         report[clip["file"]] = {"status": status, "detail": detail}
         if status == "ok":
             done += 1
