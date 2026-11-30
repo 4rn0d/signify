@@ -29,7 +29,9 @@ class MenuGame extends FlameGame with DragCallbacks {
 
   static const _lobbyRoom = 'entrance_room';
   static const _kitchenRoom = 'kitchen_room';
-  static const _roomViewWidth = 700.0;
+  // The main hall is 672x336 world units; fit it exactly.
+  static const _roomViewWidth = 672.0;
+  static const _roomViewHeight = 336.0;
   static const _swipeThreshold = 48.0;
   static const _roomTransitionDuration = 0.35;
 
@@ -84,8 +86,10 @@ class MenuGame extends FlameGame with DragCallbacks {
         .clamp(0.0, 1.0)
         .toDouble();
     final easedProgress = progress * (2 - progress);
-    cam.viewfinder.position.setFrom(
-      _pixelAlignedPosition(start + (end - start) * easedProgress, size),
+    // Viewfinder.position returns a copy, so it must be assigned, not mutated.
+    cam.viewfinder.position = _pixelAlignedPosition(
+      start + (end - start) * easedProgress,
+      size,
     );
 
     if (progress >= 1) {
@@ -179,13 +183,15 @@ class MenuGame extends FlameGame with DragCallbacks {
     if (canvasSize.x <= 0 || canvasSize.y <= 0) {
       return 1;
     }
-    final pixelRatio = _devicePixelRatio;
-    final desiredZoom = canvasSize.x / _roomViewWidth;
-    // Snap so one source texel maps to a whole number of physical pixels.
-    // Otherwise pixel-art texels get uneven sizes and sprites look blurry or
-    // mismatched compared to each other.
-    final texelPixels = math.max(1, (desiredZoom * pixelRatio).round());
-    return texelPixels / pixelRatio;
+    // Fit the whole room on both axes so it is never cropped; the camera is
+    // centred on the room, so the leftover space is equal on opposite sides.
+    // The zoom is deliberately not snapped to whole physical pixels per texel:
+    // that left large margins on many screens. With nearest-neighbour
+    // filtering this means some texels are 1px wider than others.
+    return math.min(
+      canvasSize.x / _roomViewWidth,
+      canvasSize.y / _roomViewHeight,
+    );
   }
 
   Vector2 _pixelAlignedPosition(Vector2 position, Vector2 canvasSize) {

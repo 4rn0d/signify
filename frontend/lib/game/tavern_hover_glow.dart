@@ -5,6 +5,7 @@ void renderTavernHoverGlow(
   Canvas canvas,
   Path path, {
   required String label,
+  bool centerLabel = false,
 }) {
   canvas.drawPath(
     path,
@@ -37,12 +38,20 @@ void renderTavernHoverGlow(
     textDirection: TextDirection.ltr,
   )..layout();
   final bounds = path.getBounds();
-  final labelRect = Rect.fromLTWH(
-    bounds.center.dx - (textPainter.width + 15) / 2,
-    bounds.top - textPainter.height - 13,
-    textPainter.width + 15,
-    textPainter.height + 5,
-  );
+  final labelWidth = textPainter.width + 15;
+  final labelHeight = textPainter.height + 5;
+  final labelRect = centerLabel
+      ? Rect.fromCenter(
+          center: bounds.center,
+          width: labelWidth,
+          height: labelHeight,
+        )
+      : Rect.fromLTWH(
+          bounds.center.dx - labelWidth / 2,
+          bounds.top - textPainter.height - 13,
+          labelWidth,
+          labelHeight,
+        );
   final labelShape = RRect.fromRectAndRadius(
     labelRect,
     const Radius.circular(3),

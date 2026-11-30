@@ -10,6 +10,7 @@ class MapActionHotspot extends PositionComponent
     required List<Vector2> polygonPoints,
     required String label,
     required void Function() onPressed,
+    bool centerLabel = false,
   }) {
     if (polygonPoints.length < 3) {
       throw ArgumentError.value(
@@ -40,6 +41,7 @@ class MapActionHotspot extends PositionComponent
       polygon: localPolygon,
       label: label,
       onPressed: onPressed,
+      centerLabel: centerLabel,
     );
   }
 
@@ -49,11 +51,15 @@ class MapActionHotspot extends PositionComponent
     required List<Vector2> polygon,
     required this.label,
     required this.onPressed,
+    required this.centerLabel,
   })  : _polygonPath = _createPolygonPath(polygon),
         super(anchor: Anchor.topLeft);
 
   final void Function() onPressed;
   String label;
+
+  /// Draws the label in the middle of the hotspot instead of above it.
+  final bool centerLabel;
   final Path _polygonPath;
   bool _hovered = false;
 
@@ -77,7 +83,12 @@ class MapActionHotspot extends PositionComponent
   void render(Canvas canvas) {
     if (!_hovered) return;
 
-    renderTavernHoverGlow(canvas, _polygonPath, label: label);
+    renderTavernHoverGlow(
+      canvas,
+      _polygonPath,
+      label: label,
+      centerLabel: centerLabel,
+    );
   }
 
   static Path _createPolygonPath(List<Vector2> points) {

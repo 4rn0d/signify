@@ -6553,11 +6553,11 @@
   <object id="7" name="profile" x="384.183" y="544.17">
    <polygon points="-6.52419,2.69291 60.7557,2.77176 60.7191,70.6655 -6.90593,70.7579"/>
   </object>
-  <object id="9" name="to_kitchen" x="443.348" y="255.68" width="73.2142" height="64.3341"/>
+  <object id="9" name="to_kitchen" x="443.348" y="241.013" width="73.2142" height="125.667"/>
   <object id="11" name="garen" gid="19559" x="446.261" y="207.217" width="64" height="64"/>
  </objectgroup>
  <objectgroup id="8" name="Positions">
-  <object id="3" name="entrance_room" x="480.247" y="446.965">
+  <object id="3" name="entrance_room" x="480" y="456">
    <point/>
   </object>
   <object id="4" name="eating_room" x="225.809" y="483.591">
