@@ -8,13 +8,15 @@ import 'package:flame/game.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/game/menu_map.dart';
 
+import '../services/audio_settings_service.dart';
+
 class MenuGame extends FlameGame with DragCallbacks {
   MenuGame({
     required VoidCallback onGragasPressed,
     required VoidCallback onQuestsPressed,
     required VoidCallback onLeaderboardPressed,
     required VoidCallback onProfilePressed,
-    required VoidCallback onToKitchenPressed
+    required VoidCallback onToKitchenPressed,
   }) {
     menu = Menu(
       onGragasPressed: onGragasPressed,
@@ -46,6 +48,7 @@ class MenuGame extends FlameGame with DragCallbacks {
 
   @override
   FutureOr<void> onLoad() {
+    unawaited(AudioSettingsService.instance.startMusic());
     cam = CameraComponent(world: menu);
 
     cam.viewfinder.anchor = Anchor.center;
@@ -134,15 +137,15 @@ class MenuGame extends FlameGame with DragCallbacks {
 
     // Swiping right reveals the room to the left, like a horizontal pager.
     final targetXDirection = swipeDeltaX > 0 ? -1 : 1;
-    final candidates = _roomPositions.entries.where((entry) {
-      final dx = entry.value.x - currentPosition.x;
-      return entry.key != _currentRoom && dx * targetXDirection > 0;
-    }).toList()
-      ..sort((a, b) {
-        final distanceA = (a.value.x - currentPosition.x).abs();
-        final distanceB = (b.value.x - currentPosition.x).abs();
-        return distanceA.compareTo(distanceB);
-      });
+    final candidates =
+        _roomPositions.entries.where((entry) {
+          final dx = entry.value.x - currentPosition.x;
+          return entry.key != _currentRoom && dx * targetXDirection > 0;
+        }).toList()..sort((a, b) {
+          final distanceA = (a.value.x - currentPosition.x).abs();
+          final distanceB = (b.value.x - currentPosition.x).abs();
+          return distanceA.compareTo(distanceB);
+        });
 
     if (candidates.isEmpty) return;
 
