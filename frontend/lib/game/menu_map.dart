@@ -144,7 +144,6 @@ class Menu extends World {
         ],
         label: 'Kitchen',
         onPressed: onToKitchenPressed,
-        centerLabel: true,
       ),
     );
 
