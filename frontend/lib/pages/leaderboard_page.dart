@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../services/auth_service.dart';
 import '../services/profile_stats_service.dart';
 import '../services/user_profile_service.dart';
+import '../widgets/avatar_options.dart';
 
-// TODO: Page temporaire copier de l'ancier profile
 class LeaderboardPage extends StatefulWidget {
   const LeaderboardPage({
     super.key,
@@ -22,11 +22,12 @@ class LeaderboardPage extends StatefulWidget {
 class _LeaderboardPageState extends State<LeaderboardPage> {
   late final _stats = widget.statsService ?? ProfileStatsService();
   late final _profiles = widget.profileService ?? UserProfileService();
-  late final Future<List<LeaderboardEntry>> _entries = _load();
+  late Future<List<LeaderboardEntry>> _entries = _load();
 
   Future<List<LeaderboardEntry>> _load() async {
     final user = AuthService().currentUser;
     if (user == null) throw StateError('No signed-in user was found.');
+    // Makes sure the user's own profile exists so they appear in the ranking.
     final profile = await _profiles.loadOrCreateProfile(user);
     return _stats.loadLeaderboard(
       uid: user.uid,
@@ -34,10 +35,27 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
     );
   }
 
+  void _refresh() {
+    // Block body on purpose: an arrow would return the Future to setState.
+    setState(() {
+      _entries = _load();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Leaderboard')),
+      appBar: AppBar(
+        title: const Text('Leaderboard'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh',
+            onPressed: _refresh,
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: FutureBuilder<List<LeaderboardEntry>>(
         future: _entries,
         builder: (context, snapshot) {
@@ -48,10 +66,31 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('Could not load leaderboard: ${snapshot.error}'),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Could not load leaderboard: ${snapshot.error}',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _refresh,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Try again'),
+                    ),
+                  ],
+                ),
               ),
             );
           }
+
+          final entries = snapshot.data ?? const <LeaderboardEntry>[];
+          LeaderboardEntry? me;
+          for (final entry in entries) {
+            if (entry.isCurrentUser) me = entry;
+          }
+
           return SingleChildScrollView(
             child: Center(
               child: ConstrainedBox(
@@ -66,11 +105,28 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            'Weekly leaderboard',
-                            style: Theme.of(context).textTheme.titleLarge,
+                            'Top players by XP',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleLarge
+                                ?.copyWith(fontWeight: FontWeight.bold),
                           ),
+                          if (me != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'You are #${me.rank} with ${me.exp} XP',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 16),
-                          LeaderboardList(entries: snapshot.data ?? const []),
+                          LeaderboardList(entries: entries),
                         ],
                       ),
                     ),
@@ -101,71 +157,98 @@ class LeaderboardList extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < entries.length; i++)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: entries[i].isCurrentUser
-                  ? colors.primaryContainer
-                  : colors.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 32,
-                  child: i < 3
-                      ? Icon(Icons.workspace_premium, color: _medalColors[i])
-                      : Text(
-                          '${i + 1}',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.titleMedium,
-                        ),
-                ),
-                const SizedBox(width: 8),
-                CircleAvatar(
-                  radius: 16,
-                  backgroundColor: colors.secondaryContainer,
-                  child: Text(
-                    entries[i].name.isEmpty
-                        ? '?'
-                        : entries[i].name[0].toUpperCase(),
-                    style: TextStyle(color: colors.onSecondaryContainer),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    entries[i].isCurrentUser
-                        ? '${entries[i].name} (you)'
-                        : entries[i].name,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      fontWeight: entries[i].isCurrentUser
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                    ),
-                  ),
-                ),
-                Text(
-                  '${entries[i].weeklyXp} XP',
-                  style: theme.textTheme.labelLarge,
-                ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 4),
-        Text(
-          'Other players will show up here once the leaderboard goes live.',
-          style: theme.textTheme.bodySmall?.copyWith(
+    if (entries.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Text(
+          'No players yet.',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
             color: colors.onSurfaceVariant,
           ),
         ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < entries.length; i++) ...[
+          // The current user is shown below the top list with their real
+          // rank, so show a gap marker when ranks are not consecutive.
+          if (i > 0 && entries[i].rank > entries[i - 1].rank + 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '⋮',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          _LeaderboardRow(entry: entries[i]),
+        ],
       ],
+    );
+  }
+}
+
+class _LeaderboardRow extends StatelessWidget {
+  const _LeaderboardRow({required this.entry});
+
+  final LeaderboardEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final avatar = avatarOptionFor(entry.iconId);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: entry.isCurrentUser
+            ? colors.primaryContainer
+            : colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 32,
+            child: entry.rank <= 3
+                ? Icon(
+              Icons.workspace_premium,
+              color: LeaderboardList._medalColors[entry.rank - 1],
+            )
+                : Text(
+              '${entry.rank}',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium,
+            ),
+          ),
+          const SizedBox(width: 8),
+          CircleAvatar(
+            radius: 16,
+            backgroundColor: avatar.color,
+            child: Icon(avatar.icon, size: 18, color: Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              entry.isCurrentUser ? '${entry.name} (you)' : entry.name,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                fontWeight:
+                entry.isCurrentUser ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
+          ),
+          Text('${entry.exp} XP', style: theme.textTheme.labelLarge),
+        ],
+      ),
     );
   }
 }

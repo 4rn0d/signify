@@ -155,13 +155,25 @@ class ProfileStats {
 
 class LeaderboardEntry {
   const LeaderboardEntry({
+    required this.uid,
+    required this.rank,
     required this.name,
-    required this.weeklyXp,
+    required this.exp,
+    this.iconId,
     this.isCurrentUser = false,
   });
 
+  final String uid;
+
+  /// 1-based position in the ranking by [exp].
+  final int rank;
   final String name;
-  final int weeklyXp;
+
+  /// Total XP, from users/{uid}.exp.
+  final int exp;
+
+  /// Avatar id saved in users/{uid}.iconId (null if never picked).
+  final String? iconId;
   final bool isCurrentUser;
 }
 
@@ -184,8 +196,8 @@ class ProfileStatsService {
     final title = level >= 10
         ? 'Fluent'
         : level >= 5
-            ? 'Signer'
-            : 'Beginner';
+        ? 'Signer'
+        : 'Beginner';
     return LevelInfo(
       level: level,
       title: title,
@@ -241,19 +253,79 @@ class ProfileStatsService {
     );
   }
 
-  /// Only the current user for now: Firestore rules keep each user's data
-  /// private, so other players' weekly XP cannot be read from the client.
+  /// Players ranked by total XP (users/{uid}.exp), highest first.
+  ///
+  /// Returns the top [limit] players. If the signed-in user ([uid]) is not
+  /// in that top, their own entry is appended at the end with their real
+  /// rank, so they can always see where they stand.
+  ///
+  /// Needs the Firestore rule `allow read: if request.auth != null` on
+  /// users/{userId}. Total XP is used instead of weekly XP because weekly
+  /// XP is computed from each user's private attempts subcollection.
   Future<List<LeaderboardEntry>> loadLeaderboard({
     required String uid,
     required String currentUserName,
+    int limit = 50,
   }) async {
-    final attempts = await _attempts(uid).get();
-    return [
-      LeaderboardEntry(
-        name: currentUserName,
-        weeklyXp: _activityStats(attempts).weeklyXp,
-        isCurrentUser: true,
-      ),
-    ];
+    final users = _firestore.collection('users');
+
+    final snapshot =
+    await users.orderBy('exp', descending: true).limit(limit).get();
+
+    final entries = <LeaderboardEntry>[];
+    for (final doc in snapshot.docs) {
+      final entry = _leaderboardEntry(
+        id: doc.id,
+        data: doc.data(),
+        rank: entries.length + 1,
+        isCurrentUser: doc.id == uid,
+        fallbackName: currentUserName,
+      );
+      if (entry != null) entries.add(entry);
+    }
+
+    if (entries.any((entry) => entry.isCurrentUser)) return entries;
+
+    // The user is outside the top: look up their own doc and real rank.
+    final own = await users.doc(uid).get();
+    final data = own.data();
+    final exp = data?['exp'];
+    if (data == null || exp is! num) return entries;
+
+    final ahead = await users.where('exp', isGreaterThan: exp).count().get();
+    final me = _leaderboardEntry(
+      id: uid,
+      data: data,
+      rank: (ahead.count ?? 0) + 1,
+      isCurrentUser: true,
+      fallbackName: currentUserName,
+    );
+    if (me != null) entries.add(me);
+    return entries;
+  }
+
+  /// Returns null for documents without a numeric exp.
+  LeaderboardEntry? _leaderboardEntry({
+    required String id,
+    required Map<String, dynamic> data,
+    required int rank,
+    required bool isCurrentUser,
+    required String fallbackName,
+  }) {
+    final exp = data['exp'];
+    if (exp is! num) return null;
+
+    final displayName = data['displayName'];
+    final iconId = data['iconId'];
+    return LeaderboardEntry(
+      uid: id,
+      rank: rank,
+      name: displayName is String && displayName.trim().isNotEmpty
+          ? displayName.trim()
+          : (isCurrentUser ? fallbackName : 'Player'),
+      exp: exp.toInt(),
+      iconId: iconId is String ? iconId : null,
+      isCurrentUser: isCurrentUser,
+    );
   }
 }
