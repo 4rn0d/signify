@@ -8,6 +8,6 @@
 # ou Linux) : RTMPose sur onnxruntime-gpu, TensorRT. Voir backend/README.md.
 tensorflow==2.21.0
 keras==3.15.1
-mediapipe==1.0.1
+mediapipe==1.2.3
 opencv-python==5.0.0.93
 numpy==2.4.6

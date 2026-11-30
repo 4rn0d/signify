@@ -122,7 +122,7 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
 
     CameraController? controller;
     try {
-      if (defaultTargetPlatform == TargetPlatform.macOS) {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         if (!mounted) return;
         setState(() {
           _cameraEnabled = true;
@@ -324,7 +324,8 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
         Expanded(
           child: _cameraEnabled || _cameraLoading || _cameraError != null
               ? CameraPreviewPanel(
-                  isMacOS: defaultTargetPlatform == TargetPlatform.macOS,
+                  isMacOS:
+                      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS,
                   controller: _cameraController,
                   isLoading: _cameraLoading,
                   error: _cameraError,
