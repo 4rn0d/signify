@@ -51,7 +51,12 @@ class GarenMapButton extends SpriteComponent
         ..addRRect(
           RRect.fromRectAndRadius(size.toRect(), const Radius.circular(8)),
         );
-      renderTavernHoverGlow(canvas, path, label: label);
+      renderTavernHoverGlow(
+        canvas,
+        path,
+        label: label,
+        visibleRect: visibleLocalRect(this),
+      );
     }
     super.render(canvas);
   }

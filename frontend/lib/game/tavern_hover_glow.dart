@@ -1,11 +1,21 @@
+import 'package:flame/components.dart';
 import 'package:flutter/painting.dart';
 import 'package:frontend/theme/app_theme.dart';
+
+/// The camera's visible area in [component]'s local coordinates, or null when
+/// called outside of a camera render pass.
+Rect? visibleLocalRect(PositionComponent component) {
+  final camera = CameraComponent.currentCamera;
+  if (camera == null) return null;
+  return camera.visibleWorldRect
+      .shift(-component.absoluteTopLeftPosition.toOffset());
+}
 
 void renderTavernHoverGlow(
   Canvas canvas,
   Path path, {
   required String label,
-  bool centerLabel = false,
+  Rect? visibleRect,
 }) {
   canvas.drawPath(
     path,
@@ -40,15 +50,24 @@ void renderTavernHoverGlow(
   final bounds = path.getBounds();
   final labelWidth = textPainter.width + 15;
   final labelHeight = textPainter.height + 5;
-  final labelRect = centerLabel
-      ? Rect.fromCenter(
-          center: bounds.center,
-          width: labelWidth,
-          height: labelHeight,
-        )
+  const labelGap = 8.0;
+  final aboveRect = Rect.fromLTWH(
+    bounds.center.dx - labelWidth / 2,
+    bounds.top - labelGap - labelHeight,
+    labelWidth,
+    labelHeight,
+  );
+  // When the label would sit outside the camera view, place it below the
+  // zone instead, with the same gap and still centred horizontally.
+  final aboveIsVisible = visibleRect == null ||
+      (visibleRect.top <= aboveRect.top &&
+          visibleRect.left <= aboveRect.left &&
+          visibleRect.right >= aboveRect.right);
+  final labelRect = aboveIsVisible
+      ? aboveRect
       : Rect.fromLTWH(
-          bounds.center.dx - labelWidth / 2,
-          bounds.top - textPainter.height - 13,
+          aboveRect.left,
+          bounds.bottom + labelGap,
           labelWidth,
           labelHeight,
         );
