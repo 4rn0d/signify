@@ -53,7 +53,7 @@ class MapActionHotspot extends PositionComponent
         super(anchor: Anchor.topLeft);
 
   final void Function() onPressed;
-  final String label;
+  String label;
   final Path _polygonPath;
   bool _hovered = false;
 

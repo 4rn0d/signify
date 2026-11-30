@@ -14,18 +14,21 @@ class MenuGame extends FlameGame with DragCallbacks {
     required VoidCallback onQuestsPressed,
     required VoidCallback onLeaderboardPressed,
     required VoidCallback onProfilePressed,
-    required VoidCallback onToKitchenPressed
+    required VoidCallback onGarenPressed,
   }) {
     menu = Menu(
+      onGarenPressed: onGarenPressed,
       onGragasPressed: onGragasPressed,
       onQuestsPressed: onQuestsPressed,
       onLeaderboardPressed: onLeaderboardPressed,
       onProfilePressed: onProfilePressed,
-      onToKitchenPressed: onToKitchenPressed,
+      onToKitchenPressed: _toggleKitchen,
       onRoomPositionsLoaded: _setRoomPositions,
     );
   }
 
+  static const _lobbyRoom = 'entrance_room';
+  static const _kitchenRoom = 'kitchen_room';
   static const _roomViewWidth = 700.0;
   static const _swipeThreshold = 48.0;
   static const _roomTransitionDuration = 0.35;
@@ -34,7 +37,7 @@ class MenuGame extends FlameGame with DragCallbacks {
   bool _cameraInitialized = false;
   late final Menu menu;
   Map<String, Vector2> _roomPositions = {};
-  String _currentRoom = 'entrance_room';
+  String _currentRoom = _lobbyRoom;
   Vector2? _dragStartPosition;
   bool _swipeHandled = false;
   Vector2? _transitionStart;
@@ -121,6 +124,9 @@ class MenuGame extends FlameGame with DragCallbacks {
   }
 
   void _setRoomPositions(Map<String, Vector2> positions) {
+    if (!positions.containsKey(_kitchenRoom)) {
+      throw StateError('The Positions layer must define $_kitchenRoom.');
+    }
     _roomPositions = positions;
     cam.viewfinder.position = _pixelAlignedPosition(
       positions[_currentRoom]!,
@@ -128,7 +134,17 @@ class MenuGame extends FlameGame with DragCallbacks {
     );
   }
 
+  /// The kitchen door goes lobby -> kitchen, and kitchen -> back to the lobby.
+  void _toggleKitchen() {
+    if (_transitionStart != null) return;
+    final inKitchen = _currentRoom == _kitchenRoom;
+    _moveToRoom(inKitchen ? _lobbyRoom : _kitchenRoom);
+    menu.kitchenDoor?.label = inKitchen ? 'Kitchen' : 'Lobby';
+  }
+
   void _navigateHorizontally(double swipeDeltaX) {
+    // The kitchen is reached through its door, not by swiping.
+    if (_currentRoom == _kitchenRoom) return;
     final currentPosition = _roomPositions[_currentRoom];
     if (currentPosition == null) return;
 
@@ -136,7 +152,9 @@ class MenuGame extends FlameGame with DragCallbacks {
     final targetXDirection = swipeDeltaX > 0 ? -1 : 1;
     final candidates = _roomPositions.entries.where((entry) {
       final dx = entry.value.x - currentPosition.x;
-      return entry.key != _currentRoom && dx * targetXDirection > 0;
+      return entry.key != _currentRoom &&
+          entry.key != _kitchenRoom &&
+          dx * targetXDirection > 0;
     }).toList()
       ..sort((a, b) {
         final distanceA = (a.value.x - currentPosition.x).abs();
@@ -145,10 +163,15 @@ class MenuGame extends FlameGame with DragCallbacks {
       });
 
     if (candidates.isEmpty) return;
+    _moveToRoom(candidates.first.key);
+  }
 
-    _currentRoom = candidates.first.key;
+  void _moveToRoom(String room) {
+    final target = _roomPositions[room];
+    if (target == null) return;
+    _currentRoom = room;
     _transitionStart = cam.viewfinder.position.clone();
-    _transitionEnd = _pixelAlignedPosition(candidates.first.value, size);
+    _transitionEnd = _pixelAlignedPosition(target, size);
     _transitionElapsed = 0;
   }
 
