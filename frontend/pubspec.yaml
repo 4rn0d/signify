@@ -69,6 +69,7 @@ flutter:
 
   assets:
     - assets/images/Character/Gragas32-Sheet.png
+    - assets/images/Character/Garen.png
     - assets/asl-signs/
     - assets/tiles/
     - assets/images/Character/Character/

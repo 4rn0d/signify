@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flame/flame.dart';
 import 'package:flame/components.dart';
 import 'package:flame_tiled/flame_tiled.dart';
+import 'package:frontend/game/garen_map_button.dart';
 import 'package:frontend/game/gragas_map_button.dart';
 import 'package:frontend/game/map_action_hotspot.dart';
 
@@ -30,15 +31,21 @@ class Menu extends World {
     required this.onLeaderboardPressed,
     required this.onProfilePressed,
     required this.onToKitchenPressed,
+    required this.onGarenPressed,
     required this.onRoomPositionsLoaded,
   });
 
+  final void Function() onGarenPressed;
   final void Function() onGragasPressed;
   final void Function() onQuestsPressed;
   final void Function() onLeaderboardPressed;
   final void Function() onProfilePressed;
   final void Function() onToKitchenPressed;
   final void Function(Map<String, Vector2> positions) onRoomPositionsLoaded;
+
+  /// The door between the lobby and the kitchen; its label flips with the
+  /// room the camera is in.
+  MapActionHotspot? kitchenDoor;
 
   @override
   Future<void> onLoad() async {
@@ -127,7 +134,7 @@ class Menu extends World {
       (object) => object.name == 'to_kitchen',
     );
     add(
-      MapActionHotspot.fromPolygon(
+      kitchenDoor = MapActionHotspot.fromPolygon(
         objectPosition: Vector2(toKitchenObject.x, toKitchenObject.y),
         polygonPoints: [
           Vector2(0, 0),
@@ -137,6 +144,21 @@ class Menu extends World {
         ],
         label: 'Kitchen',
         onPressed: onToKitchenPressed,
+        centerLabel: true,
+      ),
+    );
+
+    // A tile object in Tiled: (x, y) is its bottom-left corner.
+    final garenObject = buttonLayer.objects.singleWhere(
+      (object) => object.name == 'garen',
+    );
+    add(
+      GarenMapButton(
+        position: Vector2(garenObject.x, garenObject.y - garenObject.height)
+          ..round(),
+        size: Vector2(garenObject.width, garenObject.height),
+        label: 'Endless practice',
+        onPressed: onGarenPressed,
       ),
     );
 
