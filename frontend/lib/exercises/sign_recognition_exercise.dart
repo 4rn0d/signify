@@ -5,6 +5,7 @@ import 'package:camera_macos/camera_macos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import '../services/capture_cleanup.dart';
 import '../services/letter_recognizer.dart';
 import '../widgets/camera_preview_panel.dart';
@@ -312,7 +313,9 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
     final cameraToggle = Tooltip(
       message: cameraTooltip,
       child: IconButton.filledTonal(
-        onPressed: _resultSubmitted || _cameraLoading ? null : _toggleCamera,
+        onPressed: withUiPop(
+          _resultSubmitted || _cameraLoading ? null : _toggleCamera,
+        ),
         icon: Icon(
           _cameraEnabled ? Icons.close_rounded : Icons.videocam_rounded,
         ),
@@ -353,7 +356,9 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
           children: [
             Expanded(
               child: TextButton.icon(
-                onPressed: _resultSubmitted ? null : () => _submitResult(true),
+                onPressed: withUiPop(
+                  _resultSubmitted ? null : () => _submitResult(true),
+                ),
                 icon: const Icon(Icons.arrow_forward_rounded),
                 label: const Text("Can't open camera right now."),
               ),

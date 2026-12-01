@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/audio_settings_service.dart';
 import '../../services/auth_service.dart';
 import 'signup_page.dart';
 
@@ -107,7 +108,7 @@ class _LoginPageState extends State<LoginPage> {
                     ],
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: _loading ? null : _submit,
+                      onPressed: withUiPop(_loading ? null : _submit),
                       child: _loading
                           ? const SizedBox(
                               height: 20,
@@ -116,12 +117,16 @@ class _LoginPageState extends State<LoginPage> {
                           : const Text('Se connecter'),
                     ),
                     TextButton(
-                      onPressed: _forgotPassword,
+                      onPressed: withUiPop(_forgotPassword),
                       child: const Text('Mot de passe oublié ?'),
                     ),
                     TextButton(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const SignUpPage()),
+                      onPressed: withUiPop(
+                        () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const SignUpPage(),
+                          ),
+                        ),
                       ),
                       child: const Text("Pas de compte ? S'inscrire"),
                     ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import 'exercise.dart';
 import 'exercise_widgets.dart';
 
@@ -114,7 +115,7 @@ class _ChoiceTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       color: selected ? selectedColor.withValues(alpha: 0.12) : null,
       child: InkWell(
-        onTap: answered ? null : onTap,
+        onTap: withUiPop(answered ? null : onTap),
         child: Container(
           decoration: BoxDecoration(
             border: Border.all(

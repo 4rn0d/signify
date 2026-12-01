@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import 'exercise.dart';
 import 'exercise_widgets.dart';
 
@@ -79,9 +80,11 @@ class MultiLetterMatchingExercise extends Exercise {
                       color: _signTileColor(index, colors),
                       child: InkWell(
                         key: ValueKey('matching-sign-$index'),
-                        onTap: answered || selectedAnswers[index] != null
-                            ? null
-                            : () => onSignSelected(index),
+                        onTap: withUiPop(
+                          answered || selectedAnswers[index] != null
+                              ? null
+                              : () => onSignSelected(index),
+                        ),
                         child: Container(
                           width: 72,
                           height: 72,
@@ -147,9 +150,11 @@ class MultiLetterMatchingExercise extends Exercise {
                       color: _letterTileColor(letter, colors),
                       child: InkWell(
                         key: ValueKey('matching-letter-$letter'),
-                        onTap: answered || selectedAnswers.contains(letter)
-                            ? null
-                            : () => onLetterSelected(letter),
+                        onTap: withUiPop(
+                          answered || selectedAnswers.contains(letter)
+                              ? null
+                              : () => onLetterSelected(letter),
+                        ),
                         child: Container(
                           height: 72,
                           width: 72,

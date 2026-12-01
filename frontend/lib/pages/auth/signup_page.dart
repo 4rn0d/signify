@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/audio_settings_service.dart';
 import '../../services/auth_service.dart';
 
 class SignUpPage extends StatefulWidget {
@@ -116,7 +117,7 @@ class _SignUpPageState extends State<SignUpPage> {
                     ],
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: _loading ? null : _submit,
+                      onPressed: withUiPop(_loading ? null : _submit),
                       child: _loading
                           ? const SizedBox(
                               height: 20,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/audio_settings_service.dart';
 import '../../exercises/exercise_widgets.dart';
 
 class PracticeQuestionPage extends StatelessWidget {
@@ -197,13 +198,15 @@ class _PracticeConfirmation extends StatelessWidget {
                                   : practiceIncorrectColor,
                             )
                           : null,
-                      onPressed: answered
-                          ? saving
-                              ? null
-                              : onContinue
-                          : canConfirm
-                              ? onConfirm
-                              : null,
+                      onPressed: withUiPop(
+                        answered
+                            ? saving
+                                ? null
+                                : onContinue
+                            : canConfirm
+                                ? onConfirm
+                                : null,
+                      ),
                       child: answered
                           ? saving
                               ? const SizedBox(

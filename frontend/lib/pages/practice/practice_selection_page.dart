@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/audio_settings_service.dart';
 import 'focused_practice_loader_page.dart';
 
 class PracticeSelectionPage extends StatelessWidget {
@@ -35,9 +36,11 @@ class PracticeSelectionPage extends StatelessWidget {
                           'Learn and review letters that need practice.',
                         ),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const FocusedPracticeLoaderPage(),
+                        onTap: withUiPop(
+                          () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const FocusedPracticeLoaderPage(),
+                            ),
                           ),
                         ),
                       ),

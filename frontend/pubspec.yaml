@@ -70,6 +70,7 @@ flutter:
 
   assets:
     - assets/Candyland.mp3
+    - assets/sfx/
     - assets/images/Character/Gragas32-Sheet.png
     - assets/asl-signs/
     - assets/tiles/

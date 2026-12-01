@@ -9,6 +9,41 @@ import 'package:frontend/exercises/word_spelling_exercise.dart';
 import 'package:frontend/models/learning_models.dart';
 import 'package:frontend/pages/practice/focused_practice_page.dart';
 import 'package:frontend/pages/practice/practice_question_page.dart';
+import 'package:frontend/services/audio_settings_service.dart';
+
+class _FakeSoundSettingsController extends ChangeNotifier
+    implements SoundSettingsController {
+  @override
+  double musicVolume = 0.5;
+
+  @override
+  double soundEffectsVolume = 0.7;
+
+  @override
+  String? playbackError;
+
+  final List<SoundEffect> effects = [];
+
+  @override
+  Future<void> startMusic() async {}
+
+  @override
+  Future<void> setMusicVolume(double volume) async {
+    musicVolume = volume;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> playSoundEffect(SoundEffect effect) async {
+    effects.add(effect);
+  }
+
+  @override
+  void setSoundEffectsVolume(double volume) {
+    soundEffectsVolume = volume;
+    notifyListeners();
+  }
+}
 
 void main() {
   testWidgets('focused practice composes camera and matching exercises', (
@@ -22,12 +57,14 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final soundSettings = _FakeSoundSettingsController();
 
     await tester.pumpWidget(
       MaterialApp(
         home: FocusedPracticePage(
           letters: [_letter('A'), _letter('B')],
           words: [_word('CAT')],
+          soundSettings: soundSettings,
         ),
       ),
     );
@@ -262,6 +299,14 @@ void main() {
 
     expect(find.text('Practice complete!'), findsOneWidget);
     expect(find.text('You got 9 out of 10 right.'), findsOneWidget);
+    expect(
+      soundSettings.effects.where((effect) => effect == SoundEffect.success),
+      hasLength(9),
+    );
+    expect(
+      soundSettings.effects.where((effect) => effect == SoundEffect.mistake),
+      hasLength(2),
+    );
     debugDefaultTargetPlatformOverride = null;
   });
 }

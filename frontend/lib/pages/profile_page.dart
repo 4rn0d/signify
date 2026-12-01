@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_stats_service.dart';
 import '../services/user_profile_service.dart';
@@ -249,7 +250,7 @@ class _HeaderCard extends StatelessWidget {
               message: 'Change avatar',
               child: InkWell(
                 customBorder: const CircleBorder(),
-                onTap: onEditAvatar,
+                onTap: withUiPop(onEditAvatar),
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -359,7 +360,7 @@ class _AvatarPickerDialog extends StatelessWidget {
             for (var i = 0; i < _avatarOptions.length; i++)
               InkWell(
                 customBorder: const CircleBorder(),
-                onTap: () => Navigator.of(context).pop(i),
+                onTap: withUiPop(() => Navigator.of(context).pop(i)),
                 child: Container(
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
@@ -387,7 +388,7 @@ class _AvatarPickerDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: withUiPop(() => Navigator.of(context).pop()),
           child: const Text('Cancel'),
         ),
       ],

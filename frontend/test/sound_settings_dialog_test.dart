@@ -6,7 +6,7 @@ import 'package:frontend/widgets/sound_settings_dialog.dart';
 class _FakeSoundSettingsController extends ChangeNotifier
     implements SoundSettingsController {
   @override
-  double musicVolume = 0.35;
+  double musicVolume = 0.5;
 
   @override
   double soundEffectsVolume = 0.7;
@@ -15,6 +15,7 @@ class _FakeSoundSettingsController extends ChangeNotifier
   String? playbackError;
 
   int musicStartCalls = 0;
+  final List<SoundEffect> effects = [];
 
   @override
   Future<void> startMusic() async {
@@ -25,6 +26,11 @@ class _FakeSoundSettingsController extends ChangeNotifier
   Future<void> setMusicVolume(double volume) async {
     musicVolume = volume;
     notifyListeners();
+  }
+
+  @override
+  Future<void> playSoundEffect(SoundEffect effect) async {
+    effects.add(effect);
   }
 
   @override
@@ -51,19 +57,29 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(settings.musicStartCalls, 1);
+    expect(settings.effects, [SoundEffect.uiPop]);
     expect(find.text('Sound settings'), findsOneWidget);
     expect(find.text('Background music'), findsOneWidget);
     expect(find.text('Sound effects'), findsOneWidget);
 
-    tester
-        .widget<Slider>(find.byKey(const ValueKey('Background music-slider')))
-        .onChanged!(0.8);
-    tester
-        .widget<Slider>(find.byKey(const ValueKey('Sound effects-slider')))
-        .onChanged!(0.2);
+    final musicSlider = tester.widget<Slider>(
+      find.byKey(const ValueKey('Background music-slider')),
+    );
+    final effectsSlider = tester.widget<Slider>(
+      find.byKey(const ValueKey('Sound effects-slider')),
+    );
+    musicSlider.onChangeStart!(0.8);
+    musicSlider.onChanged!(0.8);
+    effectsSlider.onChangeStart!(0.2);
+    effectsSlider.onChanged!(0.2);
     await tester.pump();
 
     expect(settings.musicVolume, 0.8);
     expect(settings.soundEffectsVolume, 0.2);
+    expect(settings.effects, [
+      SoundEffect.uiPop,
+      SoundEffect.uiPop,
+      SoundEffect.uiPop,
+    ]);
   });
 }

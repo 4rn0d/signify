@@ -47,7 +47,10 @@ class SoundSettingsButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: 'Sound settings',
-      onPressed: () => showSoundSettingsDialog(context, settings: settings),
+      onPressed: withUiPop(
+        () => showSoundSettingsDialog(context, settings: settings),
+        settings: settings,
+      ),
       icon: const Icon(Icons.settings_outlined),
     );
   }
@@ -89,7 +92,10 @@ class SoundSettingsDialog extends StatelessWidget {
                     ),
                     IconButton(
                       tooltip: 'Close settings',
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: withUiPop(
+                        () => Navigator.of(context).pop(),
+                        settings: settings,
+                      ),
                       icon: const Icon(Icons.close),
                     ),
                   ],
@@ -102,6 +108,8 @@ class SoundSettingsDialog extends StatelessWidget {
                   value: settings.musicVolume,
                   onChanged: (value) =>
                       unawaited(settings.setMusicVolume(value)),
+                  onChangeStart: (_) =>
+                      unawaited(settings.playSoundEffect(SoundEffect.uiPop)),
                 ),
                 const SizedBox(height: 12),
                 _VolumeSlider(
@@ -110,6 +118,8 @@ class SoundSettingsDialog extends StatelessWidget {
                   label: 'Sound effects',
                   value: settings.soundEffectsVolume,
                   onChanged: settings.setSoundEffectsVolume,
+                  onChangeStart: (_) =>
+                      unawaited(settings.playSoundEffect(SoundEffect.uiPop)),
                 ),
                 if (settings.playbackError case final error?) ...[
                   const SizedBox(height: 12),
@@ -128,7 +138,10 @@ class SoundSettingsDialog extends StatelessWidget {
                         ),
                       ),
                       TextButton(
-                        onPressed: () => unawaited(settings.startMusic()),
+                        onPressed: withUiPop(
+                          () => unawaited(settings.startMusic()),
+                          settings: settings,
+                        ),
                         child: const Text('Retry'),
                       ),
                     ],
@@ -149,6 +162,7 @@ class _VolumeSlider extends StatelessWidget {
     required this.label,
     required this.value,
     required this.onChanged,
+    required this.onChangeStart,
     super.key,
   });
 
@@ -156,6 +170,7 @@ class _VolumeSlider extends StatelessWidget {
   final String label;
   final double value;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeStart;
 
   @override
   Widget build(BuildContext context) {
@@ -182,6 +197,7 @@ class _VolumeSlider extends StatelessWidget {
           max: 1,
           divisions: 20,
           label: '${(value * 100).round()}%',
+          onChangeStart: onChangeStart,
           onChanged: onChanged,
         ),
       ],
