@@ -26,8 +26,9 @@ class _QuestsPageState extends State<QuestsPage> {
   late final String? _uid;
   late final QuestRepository _quests;
   late final SoundSettingsController _soundSettings;
-  Future<QuestProgress>? _progress;
-  bool _claiming = false;
+  Future<QuestBoard>? _board;
+  Timer? _dailyRefreshTimer;
+  String? _claimingId;
   String? _claimError;
 
   @override
@@ -36,7 +37,25 @@ class _QuestsPageState extends State<QuestsPage> {
     _uid = widget.userId ?? AuthService().currentUser?.uid;
     _quests = widget.questService ?? QuestService();
     _soundSettings = widget.soundSettings ?? AudioSettingsService.instance;
-    if (_uid != null) _progress = _quests.loadProgress(_uid);
+    final uid = _uid;
+    if (uid != null) _board = _quests.loadQuests(uid);
+    _scheduleDailyRefresh();
+  }
+
+  @override
+  void dispose() {
+    _dailyRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleDailyRefresh() {
+    final now = DateTime.now();
+    final nextDay = DateTime(now.year, now.month, now.day + 1);
+    _dailyRefreshTimer = Timer(nextDay.difference(now), () {
+      if (!mounted) return;
+      unawaited(_reload());
+      _scheduleDailyRefresh();
+    });
   }
 
   Future<void> _reload() async {
@@ -44,35 +63,35 @@ class _QuestsPageState extends State<QuestsPage> {
     if (uid == null) return;
     setState(() {
       _claimError = null;
-      _progress = _quests.loadProgress(uid);
+      _board = _quests.loadQuests(uid);
     });
   }
 
-  Future<void> _claimReward() async {
+  Future<void> _claim(String claimId) async {
     final uid = _uid;
-    if (uid == null || _claiming) return;
+    if (uid == null || _claimingId != null) return;
 
     setState(() {
-      _claiming = true;
+      _claimingId = claimId;
       _claimError = null;
     });
     try {
-      final claimed = await _quests.claimTenTaskReward(uid);
+      final claimed = await _quests.claimQuest(uid, claimId);
       if (claimed) {
         unawaited(_soundSettings.playSoundEffect(SoundEffect.achievement));
       }
       if (!mounted) return;
       setState(() {
-        _claiming = false;
+        _claimingId = null;
         if (!claimed) {
-          _claimError = 'The reward was already claimed or is not ready yet.';
+          _claimError = 'This reward was already claimed or is not ready yet.';
         }
-        _progress = _quests.loadProgress(uid);
+        _board = _quests.loadQuests(uid);
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _claiming = false;
+        _claimingId = null;
         _claimError = 'Could not claim the reward: $error';
       });
     }
@@ -80,6 +99,7 @@ class _QuestsPageState extends State<QuestsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Quests')),
       body: SafeArea(
@@ -93,8 +113,8 @@ class _QuestsPageState extends State<QuestsPage> {
                       'Sign in to track and claim quests.',
                       textAlign: TextAlign.center,
                     )
-                  : FutureBuilder<QuestProgress>(
-                      future: _progress,
+                  : FutureBuilder<QuestBoard>(
+                      future: _board,
                       builder: (context, snapshot) {
                         if (snapshot.hasError) {
                           return _LoadError(
@@ -103,18 +123,69 @@ class _QuestsPageState extends State<QuestsPage> {
                             settings: _soundSettings,
                           );
                         }
-                        final progress = snapshot.data;
-                        if (progress == null) {
+                        final board = snapshot.data;
+                        if (board == null) {
                           return const Center(
                             child: CircularProgressIndicator(),
                           );
                         }
-                        return _QuestCard(
-                          progress: progress,
-                          claiming: _claiming,
-                          claimError: _claimError,
-                          onClaim: _claimReward,
-                          settings: _soundSettings,
+                        return SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_claimError != null) ...[
+                                Text(
+                                  _claimError!,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: colors.error),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+                              _SectionHeading(
+                                title: 'Daily quests',
+                                subtitle:
+                                    'A fresh set of challenges every day.',
+                              ),
+                              for (final quest in board.dailyQuests)
+                                _QuestCard(
+                                  quest: quest,
+                                  claiming: _claimingId == quest.claimId,
+                                  onClaim: _claim,
+                                  settings: _soundSettings,
+                                ),
+                              _QuestCard(
+                                quest: QuestItem(
+                                  id: board.dailyBonus.id,
+                                  claimId: board.dailyBonus.claimId,
+                                  title: board.dailyBonus.title,
+                                  description: board.dailyBonus.description,
+                                  progress: board.dailyBonus.progress,
+                                  goal: board.dailyBonus.goal,
+                                  rewardXp: board.dailyBonus.rewardXp,
+                                  isComplete: board.dailyBonus.isComplete,
+                                  isClaimed: board.dailyBonus.isClaimed,
+                                  progressDetail:
+                                      '${board.dailyBonus.progress} / 3 daily quests claimed',
+                                ),
+                                claiming:
+                                    _claimingId == board.dailyBonus.claimId,
+                                onClaim: _claim,
+                                settings: _soundSettings,
+                              ),
+                              const SizedBox(height: 12),
+                              _SectionHeading(
+                                title: 'Permanent achievements',
+                                subtitle: 'Complete each achievement once for a larger XP reward.',
+                              ),
+                              for (final quest in board.achievements)
+                                _QuestCard(
+                                  quest: quest,
+                                  claiming: _claimingId == quest.claimId,
+                                  onClaim: _claim,
+                                  settings: _soundSettings,
+                                ),
+                            ],
+                          ),
                         );
                       },
                     ),
@@ -126,77 +197,119 @@ class _QuestsPageState extends State<QuestsPage> {
   }
 }
 
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12, top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: theme.textTheme.headlineSmall),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _QuestCard extends StatelessWidget {
   const _QuestCard({
-    required this.progress,
+    required this.quest,
     required this.claiming,
-    required this.claimError,
     required this.onClaim,
     required this.settings,
   });
 
-  final QuestProgress progress;
+  final QuestItem quest;
   final bool claiming;
-  final String? claimError;
-  final VoidCallback onClaim;
+  final ValueChanged<String> onClaim;
   final SoundSettingsController settings;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final claimed = progress.rewardClaimed;
-    final canClaim = progress.isComplete && !claimed && !claiming;
-
     return Card(
+      margin: const EdgeInsets.only(bottom: 10),
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(16),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Icon(Icons.task_alt, color: colors.primary, size: 32),
-                const SizedBox(width: 12),
+                Icon(
+                  quest.isClaimed ? Icons.task_alt : Icons.flag_outlined,
+                  color: quest.isComplete ? colors.primary : colors.secondary,
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Complete 10 practice tasks',
-                    style: Theme.of(context).textTheme.titleLarge,
+                    quest.title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text(
+                  '+${quest.rewardXp} XP',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            Text('Complete any 10 practice tasks to earn 100 XP.'),
-            const SizedBox(height: 20),
-            LinearProgressIndicator(value: progress.fraction),
             const SizedBox(height: 8),
-            Text(
-              '${progress.displayedTasks} / ${QuestProgress.taskGoal} tasks',
-              textAlign: TextAlign.end,
+            Text(quest.description),
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: quest.fraction,
+              borderRadius: BorderRadius.circular(4),
             ),
-            if (claimError != null) ...[
-              const SizedBox(height: 12),
-              Text(claimError!, style: TextStyle(color: colors.error)),
-            ],
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: withUiPop(
-                canClaim ? onClaim : null,
-                settings: settings,
-              ),
-              icon: claiming
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(claimed ? Icons.check_rounded : Icons.card_giftcard),
-              label: Text(
-                claiming
-                    ? 'Claiming…'
-                    : claimed
-                    ? 'Reward claimed'
-                    : 'Claim 100 XP',
+            const SizedBox(height: 6),
+            Text(
+              quest.progressDetail ?? '${quest.progress} / ${quest.goal}',
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: withUiPop(
+                  quest.canClaim && !claiming
+                      ? () => onClaim(quest.claimId)
+                      : null,
+                  settings: settings,
+                ),
+                icon: claiming
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        quest.isClaimed
+                            ? Icons.check_rounded
+                            : Icons.card_giftcard,
+                      ),
+                label: Text(
+                  claiming
+                      ? 'Claiming…'
+                      : quest.isClaimed
+                      ? 'Claimed'
+                      : 'Claim ${quest.rewardXp} XP',
+                ),
               ),
             ),
           ],
