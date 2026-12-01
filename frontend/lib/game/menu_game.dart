@@ -8,6 +8,8 @@ import 'package:flame/game.dart';
 import 'package:frontend/theme/app_theme.dart';
 import 'package:frontend/game/menu_map.dart';
 
+import '../services/audio_settings_service.dart';
+
 class MenuGame extends FlameGame with DragCallbacks {
   MenuGame({
     required VoidCallback onGragasPressed,
@@ -51,6 +53,7 @@ class MenuGame extends FlameGame with DragCallbacks {
 
   @override
   FutureOr<void> onLoad() {
+    unawaited(AudioSettingsService.instance.startMusic());
     cam = CameraComponent(world: menu);
 
     cam.viewfinder.anchor = Anchor.center;

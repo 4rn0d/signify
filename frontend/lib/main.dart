@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:frontend/game/menu_game.dart';
 import 'package:frontend/pages/endless_practice_page.dart';
 import 'package:frontend/pages/leaderboard_page.dart';
-import 'package:frontend/pages/map_destination_placeholder.dart';
 import 'package:frontend/pages/profile_page.dart';
+import 'package:frontend/pages/quests_page.dart';
 import 'package:frontend/pages/practice/focused_practice_loader_page.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/user_profile_service.dart';
@@ -41,10 +41,7 @@ Future<void> main() async {
         onQuestsPressed: () {
           navigatorKey.currentState?.push(
             MaterialPageRoute<void>(
-              builder: (_) => const MapDestinationPlaceholder(
-                title: 'Quests',
-                icon: Icons.menu_book_outlined,
-              ),
+              builder: (_) => const QuestsPage(),
             ),
           );
         },

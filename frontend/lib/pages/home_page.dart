@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import 'profile_page.dart';
 import '../services/auth_service.dart';
 import '../services/user_profile_service.dart';
@@ -49,19 +50,19 @@ class HomePage extends StatelessWidget {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: () {
+                      onPressed: withUiPop(() {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => const FocusedPracticeLoaderPage(),
                           ),
                         );
-                      },
+                      }),
                       icon: const Icon(Icons.play_arrow_rounded),
                       label: const Text('Start practicing'),
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: () {
+                    onPressed: withUiPop(() {
                       final user = AuthService().currentUser;
                       if (user == null) {
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -81,12 +82,12 @@ class HomePage extends StatelessWidget {
                               ProfilePage(email: user.email, profile: profile),
                         ),
                       );
-                    },
+                    }),
                     icon: const Icon(Icons.person_outline),
                     label: const Text('Profile'),
                   ),
                   TextButton.icon(
-                    onPressed: () async {
+                    onPressed: withUiPop(() async {
                       try {
                         await AuthService().signOut();
                       } catch (error) {
@@ -97,7 +98,7 @@ class HomePage extends StatelessWidget {
                           ),
                         );
                       }
-                    },
+                    }),
                     icon: const Icon(Icons.logout),
                     label: const Text('Log out'),
                   ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_stats_service.dart';
 import '../services/user_profile_service.dart';
@@ -23,10 +24,7 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfileData {
-  const _ProfileData({
-    required this.profile,
-    required this.stats,
-  });
+  const _ProfileData({required this.profile, required this.stats});
 
   final UserProfile profile;
   final ProfileStats stats;
@@ -116,33 +114,16 @@ class _ProfilePageState extends State<ProfilePage> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _avatarIndex = previous);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save avatar: $error')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not save avatar: $error')));
     }
-  }
-
-  void _openSettings() {
-    // TODO: navigate to the settings page once it exists.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Settings coming soon.')),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Profile'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: 'Settings',
-            onPressed: _openSettings,
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
+      appBar: AppBar(title: const Text('Profile')),
       body: FutureBuilder<_ProfileData>(
         future: _data,
         builder: (context, snapshot) {
@@ -269,7 +250,7 @@ class _HeaderCard extends StatelessWidget {
               message: 'Change avatar',
               child: InkWell(
                 customBorder: const CircleBorder(),
-                onTap: onEditAvatar,
+                onTap: withUiPop(onEditAvatar),
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
@@ -379,14 +360,15 @@ class _AvatarPickerDialog extends StatelessWidget {
             for (var i = 0; i < _avatarOptions.length; i++)
               InkWell(
                 customBorder: const CircleBorder(),
-                onTap: () => Navigator.of(context).pop(i),
+                onTap: withUiPop(() => Navigator.of(context).pop(i)),
                 child: Container(
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color:
-                          i == selected ? colors.primary : Colors.transparent,
+                      color: i == selected
+                          ? colors.primary
+                          : Colors.transparent,
                       width: 3,
                     ),
                   ),
@@ -406,7 +388,7 @@ class _AvatarPickerDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: withUiPop(() => Navigator.of(context).pop()),
           child: const Text('Cancel'),
         ),
       ],
@@ -437,9 +419,8 @@ class _SectionCard extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 16),
               child,
@@ -645,11 +626,7 @@ class _StreakCalendar extends StatelessWidget {
         const SizedBox(height: 12),
         Row(
           children: [
-            Icon(
-              Icons.local_fire_department,
-              size: 16,
-              color: colors.primary,
-            ),
+            Icon(Icons.local_fire_department, size: 16, color: colors.primary),
             const SizedBox(width: 6),
             Text(
               'Practiced ${activeDays.length} days this month',

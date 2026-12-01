@@ -9,6 +9,7 @@ import 'package:frontend/exercises/sign_signing_exercise.dart';
 import 'package:frontend/exercises/word_spelling_exercise.dart';
 import 'package:frontend/models/learning_models.dart';
 import 'package:frontend/pages/practice/practice_question_page.dart';
+import 'package:frontend/services/audio_settings_service.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/learning_service.dart';
 
@@ -17,12 +18,14 @@ class FocusedPracticePage extends StatefulWidget {
     required this.letters,
     this.words = const [],
     this.learningService,
+    this.soundSettings,
     super.key,
   }) : assert(letters.length > 0);
 
   final List<LearningLetter> letters;
   final List<LearningWord> words;
   final LearningService? learningService;
+  final SoundSettingsController? soundSettings;
 
   @override
   State<FocusedPracticePage> createState() => _FocusedPracticePageState();
@@ -54,6 +57,9 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
   String? _feedback;
   bool _saving = false;
   bool _finished = false;
+
+  SoundSettingsController get _soundSettings =>
+      widget.soundSettings ?? AudioSettingsService.instance;
 
   LearningLetter get _currentLetter => _questions[_questionIndex];
   _ExerciseType get _exerciseType =>
@@ -231,6 +237,7 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
   Future<void> _matchPair(int signIndex, String letter) async {
     _matchingErrorTimer?.cancel();
     if (_matchingSignLetters[signIndex] != letter) {
+      unawaited(_soundSettings.playSoundEffect(SoundEffect.mistake));
       setState(() {
         _selectedMatchingSignIndex = null;
         _selectedMatchingLetter = null;
@@ -273,6 +280,11 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
     List<bool>? spellingResults,
   }) async {
     if (_isCorrect != null) return;
+    unawaited(
+      _soundSettings.playSoundEffect(
+        isCorrect ? SoundEffect.success : SoundEffect.mistake,
+      ),
+    );
     setState(() {
       _isCorrect = isCorrect;
       _feedback = _feedbackMessage(isCorrect);
@@ -465,7 +477,7 @@ class _PracticeComplete extends StatelessWidget {
         ),
         const SizedBox(height: 24),
         FilledButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: withUiPop(() => Navigator.of(context).pop()),
           child: const Text('Done'),
         ),
       ],

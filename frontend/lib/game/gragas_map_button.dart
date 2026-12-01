@@ -5,6 +5,7 @@ import 'package:flame/events.dart';
 import 'package:flame/game.dart';
 import 'package:frontend/game/gragas_game.dart';
 import 'package:frontend/game/tavern_hover_glow.dart';
+import 'package:frontend/services/audio_settings_service.dart';
 
 class GragasMapButton extends SpriteAnimationGroupComponent<GragasAnimation>
     with TapCallbacks, HoverCallbacks, HasGameReference<FlameGame> {
@@ -36,6 +37,7 @@ class GragasMapButton extends SpriteAnimationGroupComponent<GragasAnimation>
   @override
   void onTapUp(TapUpEvent event) {
     _hovered = false;
+    playUiPop();
     current = GragasAnimation.throwBarrel;
     animationTicker?.reset();
   }

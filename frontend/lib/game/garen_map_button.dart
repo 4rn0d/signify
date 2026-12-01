@@ -4,6 +4,7 @@ import 'package:flame/components.dart';
 import 'package:flame/events.dart';
 import 'package:flame/game.dart';
 import 'package:frontend/game/tavern_hover_glow.dart';
+import 'package:frontend/services/audio_settings_service.dart';
 
 /// Garen standing in the kitchen; tapping him opens endless practice.
 class GarenMapButton extends SpriteComponent
@@ -35,6 +36,7 @@ class GarenMapButton extends SpriteComponent
   @override
   void onTapUp(TapUpEvent event) {
     _hovered = false;
+    playUiPop();
     onPressed();
   }
 

@@ -1,6 +1,7 @@
 import 'package:flame/components.dart';
 import 'package:flame/events.dart';
 import 'package:flutter/painting.dart';
+import 'package:frontend/services/audio_settings_service.dart';
 import 'package:frontend/game/tavern_hover_glow.dart';
 
 class MapActionHotspot extends PositionComponent
@@ -49,8 +50,8 @@ class MapActionHotspot extends PositionComponent
     required List<Vector2> polygon,
     required this.label,
     required this.onPressed,
-  })  : _polygonPath = _createPolygonPath(polygon),
-        super(anchor: Anchor.topLeft);
+  }) : _polygonPath = _createPolygonPath(polygon),
+       super(anchor: Anchor.topLeft);
 
   final void Function() onPressed;
   String label;
@@ -60,6 +61,7 @@ class MapActionHotspot extends PositionComponent
   @override
   void onTapUp(TapUpEvent event) {
     _hovered = false;
+    playUiPop();
     onPressed();
   }
 

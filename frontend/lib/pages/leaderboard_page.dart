@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_stats_service.dart';
 import '../services/user_profile_service.dart';
@@ -51,7 +52,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh',
-            onPressed: _refresh,
+            onPressed: withUiPop(_refresh),
           ),
           const SizedBox(width: 8),
         ],
@@ -75,7 +76,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
                     ),
                     const SizedBox(height: 16),
                     FilledButton.icon(
-                      onPressed: _refresh,
+                      onPressed: withUiPop(_refresh),
                       icon: const Icon(Icons.refresh),
                       label: const Text('Try again'),
                     ),

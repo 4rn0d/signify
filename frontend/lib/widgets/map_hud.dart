@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/profile_stats_service.dart';
 import 'package:frontend/services/user_profile_service.dart';
+import 'package:frontend/widgets/sound_settings_dialog.dart';
 
 class MapHud extends StatefulWidget {
   const MapHud({super.key});
@@ -29,9 +30,9 @@ class _MapHudState extends State<MapHud> {
     } else {
       final profile = profileService.loadOrCreateProfile(user);
       _profile = profile;
-      _profileUpdates = profile
-          .asStream()
-          .asyncExpand((_) => profileService.watchProfile(user));
+      _profileUpdates = profile.asStream().asyncExpand(
+        (_) => profileService.watchProfile(user),
+      );
     }
   }
 
@@ -67,17 +68,20 @@ class _MapHudState extends State<MapHud> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Align(
-      alignment: Alignment.topLeft,
-      child: SafeArea(
-        child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-                // mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    return Stack(
+      children: [
+        Align(
+          alignment: Alignment.topLeft,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
                 children: [
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: colors.surface,
                       border: Border.all(color: colors.primary, width: 5),
@@ -109,8 +113,9 @@ class _MapHudState extends State<MapHud> {
                                   message: _xpTooltip(snapshot),
                                   child: Text(
                                     _xpValue(snapshot),
-                                    style:
-                                        Theme.of(context).textTheme.labelLarge,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelLarge,
                                   ),
                                 );
                               },
@@ -122,8 +127,10 @@ class _MapHudState extends State<MapHud> {
                   ),
                   SizedBox(width: 10),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: colors.surface,
                       border: Border.all(color: colors.primary, width: 5),
@@ -155,8 +162,9 @@ class _MapHudState extends State<MapHud> {
                                   message: _streakTooltip(snapshot),
                                   child: Text(
                                     _streakValue(snapshot),
-                                    style:
-                                        Theme.of(context).textTheme.labelLarge,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelLarge,
                                   ),
                                 );
                               },
@@ -166,8 +174,35 @@ class _MapHudState extends State<MapHud> {
                       ],
                     ),
                   ),
-                ])),
-      ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Align(
+          alignment: Alignment.topRight,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  border: Border.all(color: colors.primary, width: 5),
+                  borderRadius: BorderRadius.circular(8),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x55000000),
+                      blurRadius: 8,
+                      offset: Offset(2, 4),
+                    ),
+                  ],
+                ),
+                child: const SoundSettingsButton(),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
