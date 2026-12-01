@@ -15,15 +15,45 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
     }
 
-    function isTenTaskQuestXpIncrement(userId) {
-      let questPath = /databases/$(database)/documents/users/$(userId)/quests/complete_10_tasks;
+    function isValidQuestReward(questId, rewardXp) {
+      return (questId == 'reach_level_3' && rewardXp == 15)
+        || (questId == 'reach_level_5' && rewardXp == 25)
+        || (questId == 'reach_level_10' && rewardXp == 40)
+        || (questId == 'learn_20_signs' && rewardXp == 20)
+        || (questId == 'learn_26_signs' && rewardXp == 35)
+        || (questId == 'streak_7_days' && rewardXp == 25)
+        || (questId == 'streak_30_days' && rewardXp == 50)
+        || (questId == 'tasks_100' && rewardXp == 20)
+        || (questId == 'tasks_500' && rewardXp == 45)
+        || (questId == 'accuracy_95_100' && rewardXp == 30)
+        || (questId.matches('^daily_[0-9]{8}_tasks_3$') && rewardXp == 5)
+        || (questId.matches('^daily_[0-9]{8}_tasks_5$') && rewardXp == 7)
+        || (questId.matches('^daily_[0-9]{8}_tasks_10$') && rewardXp == 10)
+        || (questId.matches('^daily_[0-9]{8}_correct_3$') && rewardXp == 5)
+        || (questId.matches('^daily_[0-9]{8}_correct_5$') && rewardXp == 8)
+        || (questId.matches('^daily_[0-9]{8}_signs_2$') && rewardXp == 5)
+        || (questId.matches('^daily_[0-9]{8}_signs_4$') && rewardXp == 8)
+        || (questId.matches('^daily_[0-9]{8}_xp_20$') && rewardXp == 5)
+        || (questId.matches('^daily_[0-9]{8}_xp_40$') && rewardXp == 8)
+        || (questId.matches('^daily_[0-9]{8}_types_2$') && rewardXp == 7)
+        || (questId.matches('^daily_[0-9]{8}_all_three_bonus$')
+          && rewardXp == 15);
+    }
+
+    function isQuestXpIncrement(userId) {
+      let questId = request.resource.data.lastQuestClaimId;
+      let questPath = /databases/$(database)/documents/users/$(userId)/quests/$(questId);
+      let quest = getAfter(questPath).data;
       let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
-      return changedKeys.hasOnly(['exp', 'updatedAt'])
-        && changedKeys.hasAll(['exp', 'updatedAt'])
-        && request.resource.data.exp == resource.data.exp + 100
-        && request.resource.data.updatedAt == request.time
+      return changedKeys.hasOnly(['exp', 'updatedAt', 'lastQuestClaimId'])
+        && changedKeys.hasAll(['exp', 'updatedAt', 'lastQuestClaimId'])
         && !exists(questPath)
-        && existsAfter(questPath);
+        && existsAfter(questPath)
+        && isValidQuestReward(questId, quest.rewardXp)
+        && quest.claimedAt == request.time
+        && request.resource.data.exp == resource.data.exp + quest.rewardXp
+        && request.resource.data.updatedAt == request.time
+        && questId is string;
     }
 
     match /letters/{letterId} {
@@ -65,7 +95,7 @@ service cloud.firestore {
             && request.resource.data.updatedAt == request.time
           )
           || isExerciseXpIncrement()
-          || isTenTaskQuestXpIncrement(userId)
+          || isQuestXpIncrement(userId)
         );
       allow delete: if false;
 
@@ -87,17 +117,13 @@ service cloud.firestore {
         allow read: if request.auth != null && request.auth.uid == userId;
         allow create: if request.auth != null
           && request.auth.uid == userId
-          && questId == 'complete_10_tasks'
-          && request.resource.data.keys().hasOnly([
-            'completedTasks',
-            'rewardXp',
-            'claimedAt'
-          ])
-          && request.resource.data.completedTasks is int
-          && request.resource.data.completedTasks >= 10
-          && request.resource.data.rewardXp == 100
+          && request.resource.data.keys().hasOnly(['rewardXp', 'claimedAt'])
+          && request.resource.data.rewardXp is int
           && request.resource.data.claimedAt == request.time
-          && getAfter(profilePath()).data.exp == get(profilePath()).data.exp + 100
+          && isValidQuestReward(questId, request.resource.data.rewardXp)
+          && getAfter(profilePath()).data.lastQuestClaimId == questId
+          && getAfter(profilePath()).data.exp
+            == get(profilePath()).data.exp + request.resource.data.rewardXp
           && getAfter(profilePath()).data.updatedAt == request.time;
         allow update, delete: if false;
       }
