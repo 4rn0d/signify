@@ -54,7 +54,7 @@ class MapActionHotspot extends PositionComponent
        super(anchor: Anchor.topLeft);
 
   final void Function() onPressed;
-  final String label;
+  String label;
   final Path _polygonPath;
   bool _hovered = false;
 
@@ -79,7 +79,12 @@ class MapActionHotspot extends PositionComponent
   void render(Canvas canvas) {
     if (!_hovered) return;
 
-    renderTavernHoverGlow(canvas, _polygonPath, label: label);
+    renderTavernHoverGlow(
+      canvas,
+      _polygonPath,
+      label: label,
+      visibleRect: visibleLocalRect(this),
+    );
   }
 
   static Path _createPolygonPath(List<Vector2> points) {

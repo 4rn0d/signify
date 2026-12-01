@@ -58,7 +58,12 @@ class GragasMapButton extends SpriteAnimationGroupComponent<GragasAnimation>
             const Radius.circular(8),
           ),
         );
-      renderTavernHoverGlow(canvas, path, label: label);
+      renderTavernHoverGlow(
+        canvas,
+        path,
+        label: label,
+        visibleRect: visibleLocalRect(this),
+      );
     }
     super.render(canvas);
   }

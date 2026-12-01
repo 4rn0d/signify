@@ -2,8 +2,8 @@ import 'package:flame/game.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/game/menu_game.dart';
+import 'package:frontend/pages/endless_practice_page.dart';
 import 'package:frontend/pages/leaderboard_page.dart';
-import 'package:frontend/pages/map_destination_placeholder.dart';
 import 'package:frontend/pages/profile_page.dart';
 import 'package:frontend/pages/quests_page.dart';
 import 'package:frontend/pages/practice/focused_practice_loader_page.dart';
@@ -24,6 +24,13 @@ Future<void> main() async {
     SignifyApp(
       navigatorKey: navigatorKey,
       game: MenuGame(
+        onGarenPressed: () {
+          navigatorKey.currentState?.push(
+            MaterialPageRoute<void>(
+              builder: (_) => const EndlessPracticePage(),
+            ),
+          );
+        },
         onGragasPressed: () {
           navigatorKey.currentState?.push(
             MaterialPageRoute<void>(
@@ -65,16 +72,6 @@ Future<void> main() async {
               builder: (_) => ProfilePage(
                 email: user.email,
                 profile: profile,
-              ),
-            ),
-          );
-        },
-        onToKitchenPressed: () {
-          navigatorKey.currentState?.push(
-            MaterialPageRoute<void>(
-              builder: (_) => const MapDestinationPlaceholder(
-                title: 'Kitchen',
-                icon: Icons.settings_outlined,
               ),
             ),
           );
