@@ -135,7 +135,7 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
 
     CameraController? controller;
     try {
-      if (defaultTargetPlatform == TargetPlatform.macOS) {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
         if (!mounted) return;
         setState(() {
           _cameraEnabled = true;
@@ -361,6 +361,7 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
                             );
                             final cameraPanel = CameraPreviewPanel(
                               isMacOS:
+                                  !kIsWeb &&
                                   defaultTargetPlatform == TargetPlatform.macOS,
                               controller: _cameraController,
                               isLoading: _cameraLoading,
