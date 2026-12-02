@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/learning_models.dart';
@@ -85,7 +87,6 @@ class QuestService implements QuestRepository {
     : _firestore = firestore ?? FirebaseFirestore.instance;
 
   static const dailyBonusXp = 15;
-  static const _xpPerLevel = 100;
   static final _epoch = DateTime.utc(1970, 1, 1);
   static const _dailyTemplates = <_QuestTemplate>[
     _QuestTemplate(
@@ -346,7 +347,7 @@ class QuestService implements QuestRepository {
     final masteredSigns = letters
         .where((letter) => letter.masteryScore >= config.masteryThreshold)
         .length;
-    final level = exp.toInt() ~/ _xpPerLevel + 1;
+    final level = ProfileStatsService.levelFor(math.max(0, exp.toInt()));
     final claimedIds = {
       for (final claim in claimSnapshots)
         if (claim.exists) claim.id,

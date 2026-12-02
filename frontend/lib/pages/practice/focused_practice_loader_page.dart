@@ -38,10 +38,7 @@ class _FocusedPracticeLoaderPageState extends State<FocusedPracticeLoaderPage> {
   ) async {
     final blockFuture = service.generateLearningBlock(uid, language: 'ASL');
     final wordsFuture = service.eligibleWords(uid, language: 'ASL');
-    return (
-      block: await blockFuture,
-      words: await wordsFuture,
-    );
+    return (block: await blockFuture, words: await wordsFuture);
   }
 
   @override
@@ -73,8 +70,8 @@ class _FocusedPracticeLoaderPageState extends State<FocusedPracticeLoaderPage> {
         }
 
         return FocusedPracticePage(
-          letters:
-              block.letters.map((item) => item.letter).toList(growable: false),
+          letters: block.letters,
+          masteryThreshold: block.masteryThreshold,
           words: data.words,
           learningService: widget.learningService,
         );
@@ -83,16 +80,16 @@ class _FocusedPracticeLoaderPageState extends State<FocusedPracticeLoaderPage> {
   }
 
   Widget _messagePage(String message) => Scaffold(
-        appBar: AppBar(title: const Text('Focused practice')),
-        body: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: _Message(message: message),
-            ),
-          ),
+    appBar: AppBar(title: const Text('Focused practice')),
+    body: SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: _Message(message: message),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 typedef _FocusedPracticeData = ({
@@ -107,10 +104,10 @@ class _Message extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-        child: Text(
-          message,
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodyLarge,
-        ),
-      );
+    child: Text(
+      message,
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.bodyLarge,
+    ),
+  );
 }

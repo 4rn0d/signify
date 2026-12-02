@@ -4,14 +4,11 @@ import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_stats_service.dart';
 import '../services/user_profile_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/avatar_options.dart';
 
 class LeaderboardPage extends StatefulWidget {
-  const LeaderboardPage({
-    super.key,
-    this.statsService,
-    this.profileService,
-  });
+  const LeaderboardPage({super.key, this.statsService, this.profileService});
 
   final ProfileStatsService? statsService;
   final UserProfileService? profileService;
@@ -107,23 +104,19 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
                         children: [
                           Text(
                             'Top players by XP',
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleLarge
+                            style: Theme.of(context).textTheme.titleLarge
                                 ?.copyWith(fontWeight: FontWeight.bold),
                           ),
                           if (me != null) ...[
                             const SizedBox(height: 4),
                             Text(
                               'You are #${me.rank} with ${me.exp} XP',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodyMedium
+                              style: Theme.of(context).textTheme.bodyMedium
                                   ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
                             ),
                           ],
                           const SizedBox(height: 16),
@@ -147,10 +140,11 @@ class LeaderboardList extends StatelessWidget {
 
   final List<LeaderboardEntry> entries;
 
+  // Deep enough to read on the tan rows.
   static const _medalColors = [
-    Color(0xFFFFC107), // gold
-    Color(0xFFB0BEC5), // silver
-    Color(0xFFCD7F32), // bronze
+    Color(0xFFD4A017), // gold
+    Color(0xFF7D8A94), // silver
+    Color(0xFFA8652E), // bronze
   ];
 
   @override
@@ -205,15 +199,19 @@ class _LeaderboardRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final avatar = avatarOptionFor(entry.iconId);
+    final isMe = entry.isCurrentUser;
+    final textColor = isMe ? colors.onPrimaryContainer : colors.onSurface;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: entry.isCurrentUser
-            ? colors.primaryContainer
-            : colors.surfaceContainerHighest,
+        color: isMe ? colors.primaryContainer : colors.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isMe ? TavernPalette.brass : colors.outlineVariant,
+          width: isMe ? 2 : 1.5,
+        ),
       ),
       child: Row(
         children: [
@@ -221,14 +219,16 @@ class _LeaderboardRow extends StatelessWidget {
             width: 32,
             child: entry.rank <= 3
                 ? Icon(
-              Icons.workspace_premium,
-              color: LeaderboardList._medalColors[entry.rank - 1],
-            )
+                    Icons.workspace_premium,
+                    color: LeaderboardList._medalColors[entry.rank - 1],
+                  )
                 : Text(
-              '${entry.rank}',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleMedium,
-            ),
+                    '${entry.rank}',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: textColor,
+                    ),
+                  ),
           ),
           const SizedBox(width: 8),
           CircleAvatar(
@@ -242,12 +242,18 @@ class _LeaderboardRow extends StatelessWidget {
               entry.isCurrentUser ? '${entry.name} (you)' : entry.name,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodyLarge?.copyWith(
-                fontWeight:
-                entry.isCurrentUser ? FontWeight.bold : FontWeight.normal,
+                color: textColor,
+                fontWeight: isMe ? FontWeight.bold : FontWeight.normal,
               ),
             ),
           ),
-          Text('${entry.exp} XP', style: theme.textTheme.labelLarge),
+          Text(
+            '${entry.exp} XP',
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: textColor,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );

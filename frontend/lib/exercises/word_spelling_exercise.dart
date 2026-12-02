@@ -9,22 +9,25 @@ class WordSpellingExercise extends Exercise {
     required this.word,
     required this.letters,
     required this.onResult,
+    this.companion,
     super.key,
   });
 
   final String word;
   final List<String> letters;
   final ValueChanged<List<bool>> onResult;
+  final Widget? companion;
 
   @override
   String get title => 'Spell a Word';
 
   @override
   Widget build(BuildContext context) => _WordSpellingSession(
-        word: word,
-        letters: letters,
-        onResult: onResult,
-      );
+    word: word,
+    letters: letters,
+    onResult: onResult,
+    companion: companion,
+  );
 }
 
 class _WordSpellingSession extends StatefulWidget {
@@ -32,11 +35,13 @@ class _WordSpellingSession extends StatefulWidget {
     required this.word,
     required this.letters,
     required this.onResult,
+    required this.companion,
   });
 
   final String word;
   final List<String> letters;
   final ValueChanged<List<bool>> onResult;
+  final Widget? companion;
 
   @override
   State<_WordSpellingSession> createState() => _WordSpellingSessionState();
@@ -72,10 +77,7 @@ class _WordSpellingSessionState extends State<_WordSpellingSession> {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 8),
-        Text(
-          widget.word,
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
+        Text(widget.word, style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 4),
         Text('Letter ${_letterIndex + 1} of ${widget.letters.length}'),
         SignPrompt(
@@ -89,6 +91,7 @@ class _WordSpellingSessionState extends State<_WordSpellingSession> {
             targetLetter: letter,
             resetToken: _cameraSession,
             onResult: _onLetterResult,
+            companion: widget.companion,
           ),
         ),
       ],

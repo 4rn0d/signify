@@ -16,6 +16,47 @@ void main() {
   // Wednesday 2026-11-25 at noon.
   final now = DateTime(2026, 11, 25, 12);
 
+  test('each level costs more XP than the last', () {
+    expect(ProfileStatsService.xpToAdvance(1), 250);
+    expect(ProfileStatsService.xpToAdvance(2), 350);
+    expect(ProfileStatsService.xpToAdvance(9), 1050);
+    expect(ProfileStatsService.totalXpForLevel(1), 0);
+    expect(ProfileStatsService.totalXpForLevel(2), 250);
+    expect(ProfileStatsService.totalXpForLevel(3), 600);
+    expect(ProfileStatsService.totalXpForLevel(5), 1600);
+    expect(ProfileStatsService.totalXpForLevel(10), 5850);
+  });
+
+  test('levelForExp places XP on the scaling curve', () {
+    final service = ProfileStatsService();
+
+    final start = service.levelForExp(0);
+    expect(start.level, 1);
+    expect(start.xpIntoLevel, 0);
+    expect(start.xpForLevel, 250);
+
+    // One full practice session is not a level any more.
+    final oneSession = service.levelForExp(100);
+    expect(oneSession.level, 1);
+    expect(oneSession.xpToNext, 150);
+
+    final justUp = service.levelForExp(250);
+    expect(justUp.level, 2);
+    expect(justUp.xpIntoLevel, 0);
+    expect(justUp.xpForLevel, 350);
+
+    final mid = service.levelForExp(1000);
+    expect(mid.level, 3);
+    expect(mid.xpIntoLevel, 400);
+    expect(mid.xpForLevel, 450);
+    expect(mid.title, 'Beginner');
+
+    expect(service.levelForExp(1600).title, 'Signer');
+    expect(service.levelForExp(5850).level, 10);
+    expect(service.levelForExp(5849).level, 9);
+    expect(service.levelForExp(-20).level, 1);
+  });
+
   test('empty activity gives zeroed stats', () {
     final stats = ProfileStats.compute(
       activity: const [],

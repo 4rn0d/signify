@@ -26,9 +26,9 @@ class SignChoiceExercise extends Exercise {
 
   @override
   String get title => switch (type) {
-        SignChoiceType.signToLetter => 'Identify the Sign',
-        SignChoiceType.letterToSign => 'Find the Sign',
-      };
+    SignChoiceType.signToLetter => 'Identify the Sign',
+    SignChoiceType.letterToSign => 'Find the Sign',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -108,8 +108,9 @@ class _ChoiceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final selectedColor =
-        isCorrect ? practiceCorrectColor : practiceIncorrectColor;
+    final selectedColor = isCorrect
+        ? practiceCorrectColor
+        : practiceIncorrectColor;
 
     return Card(
       clipBehavior: Clip.antiAlias,

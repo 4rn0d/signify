@@ -16,6 +16,7 @@ class SignRecognitionExercise extends Exercise {
     required this.targetLetter,
     required this.onResult,
     this.resetToken = 0,
+    this.companion,
     super.key,
   });
 
@@ -23,15 +24,22 @@ class SignRecognitionExercise extends Exercise {
   final ValueChanged<bool> onResult;
   final Object resetToken;
 
+  /// Shown beside the camera preview when there is room (e.g. Gragas).
+  final Widget? companion;
+
+  /// Below this width the companion is hidden so the camera keeps its room.
+  static const companionMinWidth = 640.0;
+
   @override
   String get title => 'Sign Recognition';
 
   @override
   Widget build(BuildContext context) => _SignRecognitionCamera(
-        targetLetter: targetLetter,
-        onResult: onResult,
-        resetToken: resetToken,
-      );
+    targetLetter: targetLetter,
+    onResult: onResult,
+    resetToken: resetToken,
+    companion: companion,
+  );
 }
 
 class _SignRecognitionCamera extends StatefulWidget {
@@ -39,11 +47,13 @@ class _SignRecognitionCamera extends StatefulWidget {
     required this.targetLetter,
     required this.onResult,
     required this.resetToken,
+    required this.companion,
   });
 
   final String targetLetter;
   final ValueChanged<bool> onResult;
   final Object resetToken;
+  final Widget? companion;
 
   @override
   State<_SignRecognitionCamera> createState() => _SignRecognitionCameraState();
@@ -230,7 +240,8 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
       if (!mounted || !_cameraEnabled || _resultSubmitted) return;
 
       _lastServerError = null;
-      final matched = prediction.letter == _targetLetter &&
+      final matched =
+          prediction.letter == _targetLetter &&
           prediction.confidence >= _minConfidence;
       setState(() {
         _recognitionStatus = prediction.describe();
@@ -248,8 +259,10 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
           ..showSnackBar(
             SnackBar(
               backgroundColor: colors.error,
-              content:
-                  Text(error.message, style: TextStyle(color: colors.onError)),
+              content: Text(
+                error.message,
+                style: TextStyle(color: colors.onError),
+              ),
             ),
           );
       }
@@ -322,30 +335,49 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
       ),
     );
 
+    final Widget cameraPanel =
+        _cameraEnabled || _cameraLoading || _cameraError != null
+        ? CameraPreviewPanel(
+            isMacOS: !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS,
+            controller: _cameraController,
+            isLoading: _cameraLoading,
+            error: _cameraError,
+            onMacOSCameraInitialized: _onMacOSCameraInitialized,
+            topRightAction: cameraToggle,
+          )
+        : Center(
+            child: CameraPreviewPanel(
+              isMacOS: false,
+              controller: null,
+              isLoading: false,
+              error: null,
+              isBlank: true,
+              onMacOSCameraInitialized: (_) {},
+              topRightAction: cameraToggle,
+            ),
+          );
+
     return Column(
       children: [
         Expanded(
-          child: _cameraEnabled || _cameraLoading || _cameraError != null
-              ? CameraPreviewPanel(
-                  isMacOS:
-                      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS,
-                  controller: _cameraController,
-                  isLoading: _cameraLoading,
-                  error: _cameraError,
-                  onMacOSCameraInitialized: _onMacOSCameraInitialized,
-                  topRightAction: cameraToggle,
-                )
-              : Center(
-                  child: CameraPreviewPanel(
-                    isMacOS: false,
-                    controller: null,
-                    isLoading: false,
-                    error: null,
-                    isBlank: true,
-                    onMacOSCameraInitialized: (_) {},
-                    topRightAction: cameraToggle,
-                  ),
-                ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final companion = widget.companion;
+              if (companion == null ||
+                  constraints.maxWidth <
+                      SignRecognitionExercise.companionMinWidth) {
+                return cameraPanel;
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 2, child: companion),
+                  const SizedBox(width: 16),
+                  Expanded(flex: 3, child: cameraPanel),
+                ],
+              );
+            },
+          ),
         ),
         if (_recognitionStatus != null && _cameraError == null)
           Padding(

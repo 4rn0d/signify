@@ -56,6 +56,60 @@ class SoundSettingsButton extends StatelessWidget {
   }
 }
 
+/// Horizontal space app bars reserve on their right so their actions never
+/// sit under the [GlobalSettingsButton] (16 margin + 58 box + 6 gap).
+const double globalSettingsButtonReservedWidth = 80;
+
+/// The settings button drawn above every route, always at the top-right
+/// corner. It lives in `MaterialApp.builder`, above the Navigator, so it opens
+/// the dialog through [navigatorKey] instead of its own context.
+class GlobalSettingsButton extends StatelessWidget {
+  const GlobalSettingsButton({
+    required this.navigatorKey,
+    this.settings,
+    super.key,
+  });
+
+  final GlobalKey<NavigatorState> navigatorKey;
+  final SoundSettingsController? settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Align(
+      alignment: Alignment.topRight,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Semantics(
+            button: true,
+            label: 'Sound settings',
+            child: Material(
+              color: colors.surface,
+              elevation: 4,
+              shadowColor: const Color(0x55000000),
+              shape: RoundedRectangleBorder(
+                side: BorderSide(color: colors.primary, width: 5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: IconButton(
+                // No tooltip: there is no Overlay above the Navigator.
+                onPressed: withUiPop(() {
+                  final navigatorContext = navigatorKey.currentContext;
+                  if (navigatorContext == null) return;
+                  showSoundSettingsDialog(navigatorContext, settings: settings);
+                }, settings: settings),
+                icon: const Icon(Icons.settings_outlined),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SoundSettingsDialog extends StatelessWidget {
   const SoundSettingsDialog({required this.settings, super.key});
 
