@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/profile_stats_service.dart';
 import 'package:frontend/services/user_profile_service.dart';
-import 'package:frontend/widgets/sound_settings_dialog.dart';
 
 class MapHud extends StatefulWidget {
   const MapHud({super.key});
@@ -179,29 +178,7 @@ class _MapHudState extends State<MapHud> {
             ),
           ),
         ),
-        Align(
-          alignment: Alignment.topRight,
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  border: Border.all(color: colors.primary, width: 5),
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x55000000),
-                      blurRadius: 8,
-                      offset: Offset(2, 4),
-                    ),
-                  ],
-                ),
-                child: const SoundSettingsButton(),
-              ),
-            ),
-          ),
-        ),
+        // The settings button is drawn app-wide by GlobalSettingsButton.
       ],
     );
   }

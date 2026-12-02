@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/quest_service.dart';
+import '../widgets/liquid_progress_bar.dart';
 
 class QuestsPage extends StatefulWidget {
   const QuestsPage({
@@ -175,7 +176,8 @@ class _QuestsPageState extends State<QuestsPage> {
                               const SizedBox(height: 12),
                               _SectionHeading(
                                 title: 'Permanent achievements',
-                                subtitle: 'Complete each achievement once for a larger XP reward.',
+                                subtitle:
+                                    'Complete each achievement once for a larger XP reward.',
                               ),
                               for (final quest in board.achievements)
                                 _QuestCard(
@@ -273,10 +275,7 @@ class _QuestCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(quest.description),
             const SizedBox(height: 12),
-            LinearProgressIndicator(
-              value: quest.fraction,
-              borderRadius: BorderRadius.circular(4),
-            ),
+            LiquidProgressBar(value: quest.fraction),
             const SizedBox(height: 6),
             Text(
               quest.progressDetail ?? '${quest.progress} / ${quest.goal}',

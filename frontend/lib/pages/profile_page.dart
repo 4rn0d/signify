@@ -4,6 +4,7 @@ import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_stats_service.dart';
 import '../services/user_profile_service.dart';
+import '../widgets/liquid_progress_bar.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({
@@ -120,10 +121,34 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  Future<void> _signOut() async {
+    try {
+      await AuthService().signOut();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not sign out: $error')));
+      return;
+    }
+    if (!mounted) return;
+    // AuthGate swaps the root to the login page; drop the pushed routes on top.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile')),
+      appBar: AppBar(
+        title: const Text('Profile'),
+        actions: [
+          TextButton.icon(
+            onPressed: withUiPop(_signOut),
+            icon: const Icon(Icons.logout),
+            label: const Text('Log out'),
+          ),
+        ],
+      ),
       body: FutureBuilder<_ProfileData>(
         future: _data,
         builder: (context, snapshot) {
@@ -312,13 +337,7 @@ class _HeaderCard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: LinearProgressIndicator(
-                      value: level.progress,
-                      minHeight: 14,
-                    ),
-                  ),
+                  LiquidProgressBar(value: level.progress, height: 16),
                   const SizedBox(height: 6),
                   Text(
                     '${level.xpToNext} XP to level ${level.level + 1}',
@@ -419,8 +438,9 @@ class _SectionCard extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.bold),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 16),
               child,

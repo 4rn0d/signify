@@ -25,7 +25,8 @@ void main() {
     expect(find.text('Player One'), findsWidgets);
     expect(find.text('person@example.com'), findsOneWidget);
     expect(find.text('120'), findsOneWidget);
-    expect(find.text('20 / 100 XP'), findsOneWidget);
+    // 120 XP is still level 1 on the scaling curve (level 2 needs 250).
+    expect(find.text('120 / 250 XP'), findsOneWidget);
     expect(find.text('Exercises done'), findsOneWidget);
     expect(find.text('Time learning'), findsNothing);
     expect(find.byIcon(Icons.person), findsOneWidget);

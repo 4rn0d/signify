@@ -19,13 +19,13 @@ class ExerciseSignImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: width,
-        height: height,
-        child: Image.asset(
-          'assets/asl-signs/$character.png',
-          fit: BoxFit.contain,
-          filterQuality: FilterQuality.none,
-          semanticLabel: semanticLabel,
-        ),
-      );
+    width: width,
+    height: height,
+    child: Image.asset(
+      'assets/asl-signs/$character.png',
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.none,
+      semanticLabel: semanticLabel,
+    ),
+  );
 }

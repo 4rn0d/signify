@@ -11,6 +11,7 @@ import '../services/learning_service.dart';
 import '../services/letter_recognizer.dart';
 import '../widgets/camera_preview_panel.dart';
 import '../widgets/gragas_avatar.dart';
+import '../widgets/liquid_progress_bar.dart';
 import '../widgets/sign_prompt.dart';
 
 class EndlessPracticePage extends StatefulWidget {
@@ -240,7 +241,8 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
       final prediction = await _letterRecognizer.recognize(image);
       if (!mounted || !_cameraEnabled) return;
 
-      final matched = prediction.letter == _currentLetter &&
+      final matched =
+          prediction.letter == _currentLetter &&
           prediction.confidence >= _minConfidence;
       setState(() {
         _recognitionStatus = prediction.describe();
@@ -331,18 +333,14 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
                         Text(
                           'Learn the alphabet',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineSmall
+                          style: Theme.of(context).textTheme.headlineSmall
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           'Watch Gragas, then try the sign yourself.',
                           textAlign: TextAlign.center,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
+                          style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(color: colors.onSurfaceVariant),
                         ),
                         const SizedBox(height: 12),
@@ -402,8 +400,9 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
                         cameraEnabled: _cameraEnabled,
                         cameraTooltip: cameraTooltip,
                         cameraError: _cameraError,
-                        recognitionStatus:
-                            _cameraEnabled ? _recognitionStatus : null,
+                        recognitionStatus: _cameraEnabled
+                            ? _recognitionStatus
+                            : null,
                         onCameraToggle: _toggleCamera,
                         onSignChecked: _onSignChecked,
                       ),
@@ -453,26 +452,22 @@ class _TrainingHeader extends StatelessWidget {
               Text(
                 title,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.2,
-                    ),
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
               ),
               const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: LinearProgressIndicator(value: progress, minHeight: 8),
-              ),
+              LiquidProgressBar(value: progress, height: 10),
             ],
           ),
         ),
         const SizedBox(width: 12),
         Text(
           '$completedLetters / $totalLetters',
-          style: Theme.of(context)
-              .textTheme
-              .labelLarge
-              ?.copyWith(fontWeight: FontWeight.bold),
+          style: Theme.of(
+            context,
+          ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.bold),
         ),
       ],
     );
@@ -577,17 +572,16 @@ class _PracticePrompt extends StatelessWidget {
                     Text(
                       'Your turn',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: textColor,
-                            fontWeight: FontWeight.bold,
-                          ),
+                        color: textColor,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       'Practice the ASL sign for $letter.',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.copyWith(color: secondaryTextColor),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: secondaryTextColor,
+                      ),
                     ),
                   ],
                 ),
@@ -627,10 +621,7 @@ class _PracticePrompt extends StatelessWidget {
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(58),
                   ),
-                  icon: Icon(
-                    Icons.arrow_forward_rounded,
-                    size: 24,
-                  ),
+                  icon: Icon(Icons.arrow_forward_rounded, size: 24),
                   label: const Text('Done'),
                 ),
               ),
@@ -655,10 +646,9 @@ class _PracticePrompt extends StatelessWidget {
             Text(
               recognitionStatus!,
               textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: secondaryTextColor),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: secondaryTextColor),
             ),
           ],
           if (cameraError != null) ...[
@@ -666,10 +656,9 @@ class _PracticePrompt extends StatelessWidget {
             Text(
               cameraError!,
               textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.error,
+              ),
             ),
           ],
         ],

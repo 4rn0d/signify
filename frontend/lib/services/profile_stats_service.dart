@@ -181,7 +181,30 @@ class ProfileStatsService {
   ProfileStatsService({FirebaseFirestore? firestore})
       : _firestoreOverride = firestore;
 
-  static const int xpPerLevel = 100;
+  /// XP to go from level 1 to 2. A full practice session gives ~100 XP.
+  static const int baseLevelXp = 250;
+
+  /// Extra XP each later level costs over the previous one.
+  static const int levelXpGrowth = 100;
+
+  /// XP needed to go from [level] to [level] + 1: 250, 350, 450, ...
+  static int xpToAdvance(int level) =>
+      baseLevelXp + levelXpGrowth * (level - 1);
+
+  /// Total XP needed to reach [level] (0 for level 1).
+  static int totalXpForLevel(int level) {
+    final steps = level - 1;
+    return baseLevelXp * steps + levelXpGrowth * steps * (steps - 1) ~/ 2;
+  }
+
+  /// The level a player with [exp] total XP is at.
+  static int levelFor(int exp) {
+    var level = 1;
+    while (exp >= totalXpForLevel(level + 1)) {
+      level++;
+    }
+    return level;
+  }
 
   final FirebaseFirestore? _firestoreOverride;
 
@@ -192,7 +215,8 @@ class ProfileStatsService {
 
   /// Level 1-4: Beginner, 5-9: Signer, 10+: Fluent.
   LevelInfo levelForExp(int exp) {
-    final level = exp ~/ xpPerLevel + 1;
+    if (exp < 0) exp = 0;
+    final level = levelFor(exp);
     final title = level >= 10
         ? 'Fluent'
         : level >= 5
@@ -201,8 +225,8 @@ class ProfileStatsService {
     return LevelInfo(
       level: level,
       title: title,
-      xpIntoLevel: exp % xpPerLevel,
-      xpForLevel: xpPerLevel,
+      xpIntoLevel: exp - totalXpForLevel(level),
+      xpForLevel: xpToAdvance(level),
     );
   }
 

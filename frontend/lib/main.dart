@@ -15,6 +15,7 @@ import 'auth_gate.dart';
 import 'firebase_options.dart';
 import 'pages/home_page.dart';
 import 'widgets/map_hud.dart';
+import 'widgets/sound_settings_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -81,7 +82,7 @@ Future<void> main() async {
   );
 }
 
-class SignifyApp extends StatelessWidget {
+class SignifyApp extends StatefulWidget {
   const SignifyApp({
     super.key,
     this.game,
@@ -94,13 +95,35 @@ class SignifyApp extends StatelessWidget {
   final Stream<bool>? authStatus;
 
   @override
+  State<SignifyApp> createState() => _SignifyAppState();
+}
+
+class _SignifyAppState extends State<SignifyApp> {
+  late final GlobalKey<NavigatorState> _navigatorKey =
+      widget.navigatorKey ?? GlobalKey<NavigatorState>();
+
+  @override
   Widget build(BuildContext context) {
-    final game = this.game;
+    final game = widget.game;
+    final authStatus = widget.authStatus;
+    final theme = AppTheme.light;
 
     return MaterialApp(
-      navigatorKey: navigatorKey,
+      navigatorKey: _navigatorKey,
       title: 'Signify',
-      theme: AppTheme.light,
+      theme: theme.copyWith(
+        appBarTheme: theme.appBarTheme.copyWith(
+          actionsPadding: const EdgeInsets.only(
+            right: globalSettingsButtonReservedWidth,
+          ),
+        ),
+      ),
+      builder: (context, child) => Stack(
+        children: [
+          ?child,
+          GlobalSettingsButton(navigatorKey: _navigatorKey),
+        ],
+      ),
       home: AuthGate(
         menu: game == null
             ? const HomePage()

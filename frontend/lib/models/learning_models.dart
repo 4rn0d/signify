@@ -237,10 +237,12 @@ class LearningBlock {
   const LearningBlock({
     required this.letters,
     required this.activeLetterCount,
+    required this.masteryThreshold,
   });
 
   final List<LetterMastery> letters;
   final int activeLetterCount;
+  final int masteryThreshold;
 
   factory LearningBlock.generate({
     required Iterable<LearningLetter> activeLetters,
@@ -274,6 +276,7 @@ class LearningBlock {
     return LearningBlock(
       letters: List.unmodifiable(prioritized.take(config.defaultBlockSize)),
       activeLetterCount: candidates.length,
+      masteryThreshold: config.masteryThreshold,
     );
   }
 }

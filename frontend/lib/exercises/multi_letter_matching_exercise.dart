@@ -53,15 +53,15 @@ class MultiLetterMatchingExercise extends Exercise {
               (selectedIndex != null
                   ? 'Choose the letter for the selected sign.'
                   : selectedLetter != null
-                      ? 'Choose the sign for the selected letter.'
-                      : 'Select a sign or letter to start.'),
+                  ? 'Choose the sign for the selected letter.'
+                  : 'Select a sign or letter to start.'),
           textAlign: TextAlign.center,
           style: TextStyle(
             color: feedback == null
                 ? null
                 : feedback!.startsWith('Correct')
-                    ? practiceCorrectColor
-                    : practiceIncorrectColor,
+                ? practiceCorrectColor
+                : practiceIncorrectColor,
             fontWeight: feedback == null ? null : FontWeight.w600,
           ),
         ),
@@ -93,10 +93,10 @@ class MultiLetterMatchingExercise extends Exercise {
                               color: selectedIndex == index
                                   ? colors.primary
                                   : incorrectSignIndex == index
-                                      ? practiceIncorrectColor
-                                      : selectedAnswers[index] != null
-                                          ? practiceCorrectColor
-                                          : Colors.transparent,
+                                  ? practiceIncorrectColor
+                                  : selectedAnswers[index] != null
+                                  ? practiceCorrectColor
+                                  : Colors.transparent,
                               width: 2,
                             ),
                             borderRadius: BorderRadius.circular(12),
@@ -126,9 +126,9 @@ class MultiLetterMatchingExercise extends Exercise {
                                       ),
                                       child: Text(
                                         answer,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelLarge,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.labelLarge,
                                       ),
                                     ),
                                   ),
@@ -163,10 +163,10 @@ class MultiLetterMatchingExercise extends Exercise {
                               color: selectedLetter == letter
                                   ? colors.primary
                                   : incorrectLetter == letter
-                                      ? practiceIncorrectColor
-                                      : selectedAnswers.contains(letter)
-                                          ? practiceCorrectColor
-                                          : Colors.transparent,
+                                  ? practiceIncorrectColor
+                                  : selectedAnswers.contains(letter)
+                                  ? practiceCorrectColor
+                                  : Colors.transparent,
                               width: 2,
                             ),
                             borderRadius: BorderRadius.circular(12),

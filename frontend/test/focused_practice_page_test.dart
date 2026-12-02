@@ -1,15 +1,17 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/exercises/multi_letter_matching_exercise.dart';
 import 'package:frontend/exercises/sign_choice_exercise.dart';
-import 'package:frontend/exercises/sign_signing_exercise.dart';
 import 'package:frontend/exercises/sign_recognition_exercise.dart';
+import 'package:frontend/exercises/sign_signing_exercise.dart';
 import 'package:frontend/exercises/word_spelling_exercise.dart';
 import 'package:frontend/models/learning_models.dart';
 import 'package:frontend/pages/practice/focused_practice_page.dart';
-import 'package:frontend/pages/practice/practice_question_page.dart';
 import 'package:frontend/services/audio_settings_service.dart';
+import 'package:frontend/widgets/barrel_progress.dart';
 
 class _FakeSoundSettingsController extends ChangeNotifier
     implements SoundSettingsController {
@@ -46,287 +48,277 @@ class _FakeSoundSettingsController extends ChangeNotifier
 }
 
 void main() {
-  testWidgets('focused practice composes camera and matching exercises', (
-    WidgetTester tester,
-  ) async {
+  Future<_FakeSoundSettingsController> pumpPractice(
+    WidgetTester tester, {
+    required List<LetterMastery> letters,
+    List<LearningWord> words = const [],
+    int seed = 1,
+  }) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-    addTearDown(() {
-      debugDefaultTargetPlatformOverride = null;
-    });
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final soundSettings = _FakeSoundSettingsController();
-
     await tester.pumpWidget(
       MaterialApp(
         home: FocusedPracticePage(
-          letters: [_letter('A'), _letter('B')],
-          words: [_word('CAT')],
+          key: ValueKey(seed),
+          letters: letters,
+          masteryThreshold: _threshold,
+          words: words,
           soundSettings: soundSettings,
+          random: Random(seed),
+          mascotBuilder: (animation, trigger) =>
+              Text('Gragas ${animation.name} $trigger'),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    return soundSettings;
+  }
 
-    expect(find.byType(PracticeQuestionPage), findsOneWidget);
-    expect(find.byType(SignSigningExercise), findsOneWidget);
-    expect(
-      tester.widget<SignSigningExercise>(find.byType(SignSigningExercise)).type,
-      SignSigningType.image,
-    );
-    expect(find.text('Sign the target using the camera.'), findsOneWidget);
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is Image && widget.semanticLabel == 'Sign for A',
-      ),
-      findsOneWidget,
-    );
-    expect(find.byTooltip('Open camera'), findsOneWidget);
+  Future<void> completeCameraExercise(WidgetTester tester) async {
+    while (find.text('Correct!').evaluate().isEmpty) {
+      await tester.tap(find.text("Can't open camera right now."));
+      await tester.pumpAndSettle();
+    }
+  }
 
-    Future<void> completeCameraExercise({
-      int signCount = 1,
-      bool finishPractice = false,
-    }) async {
-      for (var index = 0; index < signCount; index++) {
-        await tester.tap(find.text("Can't open camera right now."));
-        await tester.pumpAndSettle();
-        if (signCount > 1 && index < signCount - 1) {
-          expect(
-              find.text('Letter ${index + 2} of $signCount'), findsOneWidget);
-        }
-      }
-      expect(find.text('Correct!'), findsOneWidget);
+  Future<void> completeChoiceExercise(WidgetTester tester) async {
+    final exercise = tester.widget<SignChoiceExercise>(
+      find.byType(SignChoiceExercise),
+    );
+    expect(exercise.options, hasLength(4));
+    await tester.tap(
+      find.byKey(ValueKey('sign-choice-${exercise.targetLetter}')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<InkWell>(
+            find.descendant(
+              of: find.byKey(ValueKey('sign-choice-${exercise.targetLetter}')),
+              matching: find.byType(InkWell),
+            ),
+          )
+          .onTap,
+      isNull,
+    );
+  }
+
+  Future<void> completeMatchingExercise(WidgetTester tester) async {
+    var exercise = tester.widget<MultiLetterMatchingExercise>(
+      find.byType(MultiLetterMatchingExercise),
+    );
+    final wrongLetter = exercise.letterOptions.firstWhere(
+      (letter) => letter != exercise.signLetters.first,
+    );
+    await tester.tap(find.byKey(ValueKey('matching-letter-$wrongLetter')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('matching-sign-0')));
+    await tester.pump();
+    expect(find.text('Not a match. Try another pair.'), findsOneWidget);
+    exercise = tester.widget<MultiLetterMatchingExercise>(
+      find.byType(MultiLetterMatchingExercise),
+    );
+    expect(exercise.selectedAnswers.first, isNull);
+    expect(exercise.incorrectSignIndex, 0);
+    await tester.pump(const Duration(milliseconds: 800));
+
+    for (var index = 0; index < exercise.signLetters.length; index++) {
+      await tester.tap(find.byKey(ValueKey('matching-sign-$index')));
+      await tester.pumpAndSettle();
       await tester.tap(
-        find.text(finishPractice ? 'Finish practice' : 'Continue'),
+        find.byKey(ValueKey('matching-letter-${exercise.signLetters[index]}')),
       );
       await tester.pumpAndSettle();
     }
+  }
 
-    Future<void> completeMatchingExercise() async {
-      var exercise = tester.widget<MultiLetterMatchingExercise>(
-        find.byType(MultiLetterMatchingExercise),
-      );
-      final wrongLetter = exercise.letterOptions.firstWhere(
-        (letter) => letter != exercise.signLetters.first,
-      );
-      await tester.tap(find.byKey(ValueKey('matching-letter-$wrongLetter')));
-      await tester.pumpAndSettle();
-      exercise = tester.widget<MultiLetterMatchingExercise>(
-        find.byType(MultiLetterMatchingExercise),
-      );
-      expect(exercise.selectedLetter, wrongLetter);
-      await tester.tap(find.byKey(const ValueKey('matching-sign-0')));
-      await tester.pump();
-      expect(find.text('Not a match. Try another pair.'), findsOneWidget);
-      exercise = tester.widget<MultiLetterMatchingExercise>(
-        find.byType(MultiLetterMatchingExercise),
-      );
-      expect(exercise.selectedAnswers.first, isNull);
-      expect(exercise.incorrectSignIndex, 0);
-      expect(exercise.incorrectLetter, wrongLetter);
-      await tester.pump(const Duration(milliseconds: 800));
-      exercise = tester.widget<MultiLetterMatchingExercise>(
-        find.byType(MultiLetterMatchingExercise),
-      );
-      expect(exercise.feedback, isNull);
-      expect(exercise.incorrectSignIndex, isNull);
+  /// Answers whatever question is on screen correctly and returns its type.
+  Future<Type> answerQuestion(WidgetTester tester, {required bool last}) async {
+    final barrelBefore = tester
+        .widget<BarrelProgress>(find.byType(BarrelProgress))
+        .value;
+    final hasCamera = find
+        .byType(SignRecognitionExercise)
+        .evaluate()
+        .isNotEmpty;
+    // Gragas stands beside the camera, and only in camera exercises.
+    expect(
+      find.byKey(const ValueKey('practice-gragas')),
+      hasCamera ? findsOneWidget : findsNothing,
+    );
+    late final Type type;
+    if (find.byType(WordSpellingExercise).evaluate().isNotEmpty) {
+      type = WordSpellingExercise;
+      await completeCameraExercise(tester);
+    } else if (find.byType(SignSigningExercise).evaluate().isNotEmpty) {
+      type = SignSigningExercise;
+      await completeCameraExercise(tester);
+    } else if (find.byType(SignChoiceExercise).evaluate().isNotEmpty) {
+      type = SignChoiceExercise;
+      await completeChoiceExercise(tester);
+    } else {
+      type = MultiLetterMatchingExercise;
+      await completeMatchingExercise(tester);
+    }
+    expect(find.text('Correct!'), findsOneWidget);
+    // Signed out: no XP toast, so the barrel fills as soon as it's answered.
+    expect(
+      tester.widget<BarrelProgress>(find.byType(BarrelProgress)).value,
+      closeTo(barrelBefore + 0.1, 1e-9),
+    );
+    if (hasCamera) {
+      expect(find.textContaining('Gragas drinkBarrel'), findsOneWidget);
+    }
+    await tester.tap(find.text(last ? 'Finish practice' : 'Continue'));
+    await tester.pumpAndSettle();
+    return type;
+  }
 
-      for (var index = 0; index < exercise.signLetters.length; index++) {
-        if (index.isEven) {
-          await tester.tap(find.byKey(ValueKey('matching-sign-$index')));
-          await tester.pumpAndSettle();
-          expect(
-            tester
-                .widget<MultiLetterMatchingExercise>(
-                  find.byType(MultiLetterMatchingExercise),
-                )
-                .selectedSignIndex,
-            index,
-          );
-          await tester.tap(
-            find.byKey(
-              ValueKey('matching-letter-${exercise.signLetters[index]}'),
-            ),
-          );
-        } else {
-          await tester.tap(
-            find.byKey(
-              ValueKey('matching-letter-${exercise.signLetters[index]}'),
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(
-            tester
-                .widget<MultiLetterMatchingExercise>(
-                  find.byType(MultiLetterMatchingExercise),
-                )
-                .selectedLetter,
-            exercise.signLetters[index],
-          );
-          await tester.tap(find.byKey(ValueKey('matching-sign-$index')));
-        }
-        await tester.pumpAndSettle();
-        final updatedExercise = tester.widget<MultiLetterMatchingExercise>(
-          find.byType(MultiLetterMatchingExercise),
-        );
-        expect(updatedExercise.selectedAnswers[index],
-            exercise.signLetters[index]);
+  testWidgets('new letters only get recognition and guided signing', (
+    WidgetTester tester,
+  ) async {
+    final soundSettings = await pumpPractice(
+      tester,
+      letters: [_mastery('A', 0), _mastery('B', 0)],
+      words: [_word('CAT')],
+    );
+
+    for (var question = 1; question <= 10; question++) {
+      expect(find.text('QUESTION $question OF 10'), findsOneWidget);
+      // Each letter needs 2 correct answers (of 6) to leave the beginner
+      // stage, and the same letter never comes twice in a row, so the first
+      // three questions are beginner exercises.
+      final beginner = question <= 3;
+      if (beginner && find.byType(SignSigningExercise).evaluate().isNotEmpty) {
         expect(
           tester
-              .widget<InkWell>(
-                find.byKey(ValueKey('matching-sign-$index')),
-              )
-              .onTap,
-          isNull,
+              .widget<SignSigningExercise>(find.byType(SignSigningExercise))
+              .type,
+          SignSigningType.image,
         );
+        final letter = tester
+            .widget<SignSigningExercise>(find.byType(SignSigningExercise))
+            .letter;
         expect(
           tester
-              .widget<InkWell>(
-                find.byKey(
-                  ValueKey('matching-letter-${exercise.signLetters[index]}'),
-                ),
+              .widget<Text>(
+                find.byKey(const ValueKey('sign-signing-image-letter')),
               )
-              .onTap,
-          isNull,
+              .data,
+          letter,
         );
       }
-      expect(find.text('Correct!'), findsOneWidget);
-      exercise = tester.widget<MultiLetterMatchingExercise>(
-        find.byType(MultiLetterMatchingExercise),
-      );
-      expect(exercise.answered, isTrue);
-      await tester.tap(find.text('Continue'));
-      await tester.pumpAndSettle();
+      final type = await answerQuestion(tester, last: question == 10);
+      if (beginner) {
+        expect(type, isNot(MultiLetterMatchingExercise));
+        expect(type, isNot(WordSpellingExercise));
+      }
     }
-
-    Future<void> completeChoiceExercise({
-      required SignChoiceType type,
-      bool chooseIncorrectly = false,
-      bool finishPractice = false,
-    }) async {
-      final exercise = tester.widget<SignChoiceExercise>(
-        find.byType(SignChoiceExercise),
-      );
-      expect(exercise.type, type);
-      expect(exercise.options, hasLength(4));
-      final selectedOption = chooseIncorrectly
-          ? exercise.options.firstWhere(
-              (option) => option != exercise.targetLetter,
-            )
-          : exercise.targetLetter;
-      await tester.tap(
-        find.byKey(ValueKey('sign-choice-$selectedOption')),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.text(
-          chooseIncorrectly
-              ? 'Not quite. Review the sign and try again.'
-              : 'Correct!',
-        ),
-        findsOneWidget,
-      );
-      expect(
-        tester
-            .widget<InkWell>(
-              find.descendant(
-                of: find.byKey(ValueKey('sign-choice-$selectedOption')),
-                matching: find.byType(InkWell),
-              ),
-            )
-            .onTap,
-        isNull,
-      );
-      await tester.tap(
-        find.text(finishPractice ? 'Finish practice' : 'Continue'),
-      );
-      await tester.pumpAndSettle();
-    }
-
-    await completeCameraExercise();
-    expect(find.text('QUESTION 2 OF 10'), findsOneWidget);
-    expect(find.byType(SignSigningExercise), findsOneWidget);
-    expect(
-      tester.widget<SignSigningExercise>(find.byType(SignSigningExercise)).type,
-      SignSigningType.letter,
-    );
-    expect(find.text('Sign the target using the camera.'), findsOneWidget);
-    expect(find.text('B'), findsOneWidget);
-    await completeCameraExercise();
-
-    expect(find.text('QUESTION 3 OF 10'), findsOneWidget);
-    expect(find.byType(SignChoiceExercise), findsOneWidget);
-    expect(find.text('Which letter does this sign represent?'), findsOneWidget);
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is Image && widget.semanticLabel == 'Sign for A',
-      ),
-      findsOneWidget,
-    );
-    await completeChoiceExercise(
-      type: SignChoiceType.signToLetter,
-      chooseIncorrectly: true,
-    );
-
-    expect(find.text('QUESTION 4 OF 10'), findsOneWidget);
-    expect(find.text('Select the sign for this letter.'), findsOneWidget);
-    expect(find.text('B'), findsOneWidget);
-    expect(find.byType(Image), findsNWidgets(4));
-    await completeChoiceExercise(type: SignChoiceType.letterToSign);
-
-    expect(find.text('QUESTION 5 OF 10'), findsOneWidget);
-    expect(find.byType(WordSpellingExercise), findsOneWidget);
-    expect(find.text('CAT'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    expect(find.byType(SignRecognitionExercise), findsOneWidget);
-    expect(find.text('Letter 1 of 3'), findsOneWidget);
-    await completeCameraExercise(signCount: 3);
-
-    expect(find.text('QUESTION 6 OF 10'), findsOneWidget);
-    expect(find.byType(MultiLetterMatchingExercise), findsOneWidget);
-    expect(find.text('Match each sign with its letter.'), findsOneWidget);
-    await completeMatchingExercise();
-
-    await completeCameraExercise();
-    await completeCameraExercise();
-    await completeChoiceExercise(type: SignChoiceType.signToLetter);
-    await completeChoiceExercise(
-      type: SignChoiceType.letterToSign,
-      finishPractice: true,
-    );
 
     expect(find.text('Practice complete!'), findsOneWidget);
-    expect(find.text('You got 9 out of 10 right.'), findsOneWidget);
+    expect(find.text('You got 10 out of 10 right.'), findsOneWidget);
+
+    // Both block letters were practiced; every answer was right, so each
+    // letter's mastery went up by its number of attempts.
+    expect(find.text('Letters practiced'), findsOneWidget);
+    for (final character in ['A', 'B']) {
+      final row = find.byKey(ValueKey('letter-progress-$character'));
+      expect(row, findsOneWidget);
+      final summary = tester
+          .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
+          .map((text) => text.data)
+          .toList();
+      final attempts = int.parse(
+        RegExp(r'^(\d+) / (\d+) correct$')
+            .firstMatch(summary.firstWhere((t) => t!.endsWith('correct'))!)!
+            .group(2)!,
+      );
+      final gain = attempts > _threshold ? _threshold : attempts;
+      expect(summary, contains('Mastery $gain / $_threshold'));
+      expect(summary, contains('+$gain'));
+    }
     expect(
       soundSettings.effects.where((effect) => effect == SoundEffect.success),
-      hasLength(9),
+      hasLength(10),
     );
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('well-known letters get matching, memory signing and spelling', (
+    WidgetTester tester,
+  ) async {
+    final seen = <Type>{};
+    for (var seed = 0; seed < 4; seed++) {
+      await pumpPractice(
+        tester,
+        letters: [
+          _mastery('C', _threshold - 1),
+          _mastery('A', _threshold - 1),
+          _mastery('T', _threshold - 1),
+        ],
+        words: [_word('CAT')],
+        seed: seed,
+      );
+      for (var question = 1; question <= 10; question++) {
+        if (find.byType(SignSigningExercise).evaluate().isNotEmpty) {
+          expect(
+            tester
+                .widget<SignSigningExercise>(find.byType(SignSigningExercise))
+                .type,
+            SignSigningType.letter,
+          );
+        }
+        final type = await answerQuestion(tester, last: question == 10);
+        expect(type, isNot(SignChoiceExercise));
+        seen.add(type);
+      }
+      expect(find.text('Practice complete!'), findsOneWidget);
+    }
     expect(
-      soundSettings.effects.where((effect) => effect == SoundEffect.mistake),
-      hasLength(2),
+      seen,
+      containsAll([
+        SignSigningExercise,
+        MultiLetterMatchingExercise,
+        WordSpellingExercise,
+      ]),
     );
     debugDefaultTargetPlatformOverride = null;
   });
 }
 
+const _threshold = 6;
+
+LetterMastery _mastery(String character, int score) => LetterMastery(
+  letter: _letter(character),
+  progress: LetterProgress(
+    masteryScore: score,
+    totalAttempts: score,
+    correctAttempts: score,
+    incorrectAttempts: 0,
+  ),
+  masteryGap: _threshold - score,
+);
+
 LearningLetter _letter(String character) => LearningLetter(
-      id: character,
-      character: character,
-      order: character.codeUnitAt(0) - 64,
-      language: 'ASL',
-      imagePath: 'assets/asl-signs/$character.png',
-      videoPath: null,
-      isActive: true,
-    );
+  id: character,
+  character: character,
+  order: character.codeUnitAt(0) - 64,
+  language: 'ASL',
+  imagePath: 'assets/asl-signs/$character.png',
+  videoPath: null,
+  isActive: true,
+);
 
 LearningWord _word(String text) => LearningWord(
-      id: text.toLowerCase(),
-      text: text,
-      normalizedText: text,
-      letterIds: text.split(''),
-      language: 'ASL',
-      difficulty: 1,
-      isActive: true,
-    );
+  id: text.toLowerCase(),
+  text: text,
+  normalizedText: text,
+  letterIds: text.split(''),
+  language: 'ASL',
+  difficulty: 1,
+  isActive: true,
+);
