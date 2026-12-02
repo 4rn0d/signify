@@ -4,7 +4,12 @@ import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_stats_service.dart';
 import '../services/user_profile_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/liquid_progress_bar.dart';
+
+const _tileColor = TavernPalette.tile;
+const _tileBorder = TavernPalette.tileBorder;
+const _mutedText = TavernPalette.mutedInk;
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({
@@ -316,17 +321,14 @@ class _HeaderCard extends StatelessWidget {
                   Text(
                     email ?? 'No email available',
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
+                      color: _mutedText,
                     ),
                   ),
                   const SizedBox(height: 16),
                   Row(
                     children: [
                       Chip(
-                        avatar: Icon(
-                          Icons.military_tech_outlined,
-                          color: colors.primary,
-                        ),
+                        avatar: const Icon(Icons.military_tech_outlined),
                         label: Text('Level ${level.level} · ${level.title}'),
                       ),
                       const Spacer(),
@@ -342,7 +344,7 @@ class _HeaderCard extends StatelessWidget {
                   Text(
                     '${level.xpToNext} XP to level ${level.level + 1}',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
+                      color: _mutedText,
                     ),
                   ),
                 ],
@@ -538,8 +540,9 @@ class _StatTile extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: colors.surfaceContainerHighest,
+          color: _tileColor,
           borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _tileBorder, width: 1.5),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -555,9 +558,7 @@ class _StatTile extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               label,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+              style: theme.textTheme.bodySmall?.copyWith(color: _mutedText),
             ),
           ],
         ),
@@ -595,7 +596,6 @@ class _StreakCalendar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
 
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
     final leadingBlanks = DateTime(month.year, month.month, 1).weekday - 1;
@@ -618,7 +618,7 @@ class _StreakCalendar extends StatelessWidget {
                   child: Text(
                     d,
                     style: theme.textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
+                      color: _mutedText,
                     ),
                   ),
                 ),
@@ -646,13 +646,15 @@ class _StreakCalendar extends StatelessWidget {
         const SizedBox(height: 12),
         Row(
           children: [
-            Icon(Icons.local_fire_department, size: 16, color: colors.primary),
+            const Icon(
+              Icons.local_fire_department,
+              size: 16,
+              color: TavernPalette.potion,
+            ),
             const SizedBox(width: 6),
             Text(
               'Practiced ${activeDays.length} days this month',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+              style: theme.textTheme.bodySmall?.copyWith(color: _mutedText),
             ),
           ],
         ),
@@ -674,19 +676,21 @@ class _DayCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
     return Container(
       decoration: BoxDecoration(
-        color: active ? colors.primary : colors.surfaceContainerHighest,
+        color: active ? TavernPalette.potion : _tileColor,
         borderRadius: BorderRadius.circular(8),
-        border: isToday ? Border.all(color: colors.tertiary, width: 2) : null,
+        border: isToday
+            ? Border.all(color: TavernPalette.ink, width: 2)
+            : Border.all(
+                color: active ? TavernPalette.potionDark : _tileBorder,
+              ),
       ),
       alignment: Alignment.center,
       child: Text(
         '$day',
         style: TextStyle(
-          color: active ? colors.onPrimary : colors.onSurfaceVariant,
+          color: active ? Colors.white : _mutedText,
           fontWeight: active ? FontWeight.bold : FontWeight.normal,
         ),
       ),
