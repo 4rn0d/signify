@@ -63,6 +63,7 @@ curl -L -C - -o data/asl_citizen/ASL_Citizen.zip \
 - [docs/WLASL.md](docs/WLASL.md) — word phase on WLASL (50 signs), closed
 - [docs/ASL_CITIZEN.md](docs/ASL_CITIZEN.md) — word phase on ASL Citizen, current
 - [docs/RECORDING.md](docs/RECORDING.md) — signers' brief, obsolete until rewritten for the new vocabulary
+- [docs/REFERENCES.md](docs/REFERENCES.md) — every dataset, paper, model, tool and web page the project has used
 
 ## Running
 
