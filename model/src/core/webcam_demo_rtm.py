@@ -22,11 +22,11 @@ l image ET les coordonnees x pour l affichage. webcam_demo_words.py retourne
 AVANT d extraire, ce qui lui donne une incoherence entrainement/inference que
 seule l augmentation par miroir rend supportable.
 
-Precision attendue : 0.6675 +- 0.0507 en top-1 sur 50 classes (hasard 0.02),
-soit 33x le hasard, mesuree en validation croisee par signeur. Ce chiffre
-vient de signeurs DU DATASET : sur une personne nouvelle, devant une webcam,
-attendez nettement moins — les clips WLASL et une webcam en gros plan ne se
-ressemblent pas (docs/WLASL.md section 7.7).
+Precision attendue : celle de la fiche, affichee au demarrage (1000 signes :
+0.7931 +- 0.0232 en top-1, validation croisee par signeur). Ce chiffre vient
+de signeurs DU DATASET : sur une personne nouvelle, devant une webcam,
+attendez moins — sur WLASL, les clips et la webcam ont donne des conclusions
+opposees cinq fois (docs/WLASL.md section 7.7).
 """
 
 import json
@@ -65,8 +65,10 @@ import timebase
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # La fiche ASL Citizen remplace la fiche WLASL des qu elle existe : c est le
-# modele de la phase en cours. --card force l une ou l autre.
-CARDS = [os.path.join(PROJECT_ROOT, "models", "aslc_tcn_rtmpose.meta.json"),
+# modele de la phase en cours, a 1000 signes des qu il est entraine, sinon a
+# 100. --card force l une ou l autre.
+CARDS = [os.path.join(PROJECT_ROOT, "models", "aslc_tcn1000_rtmpose.meta.json"),
+         os.path.join(PROJECT_ROOT, "models", "aslc_tcn_rtmpose.meta.json"),
          os.path.join(PROJECT_ROOT, "models", "aslc_gru_rtmpose.meta.json"),
          os.path.join(PROJECT_ROOT, "models", "wlasl", "wlasl_gru_rtmpose.meta.json")]
 META_PATH = next((c for c in CARDS if os.path.exists(c)), CARDS[-1])
@@ -218,12 +220,16 @@ class Source:
     """
 
     def __init__(self, mode="balanced", with_confidence=True, layout=None,
-                 gate=None, tensorrt=False):
+                 gate=None, tensorrt=False, detect_every=1):
         from rtmlib import Wholebody
 
         self.model = Wholebody(mode=mode, backend="onnxruntime", device="cuda")
         if tensorrt:
             use_tensorrt(self.model)
+        # La fiche le dit (detect_every) : features_v2 cherche la personne 1
+        # frame sur 5 et garde sa boite entre deux. 1 : rtmlib tel quel.
+        self.detect_every = max(1, int(detect_every or 1))
+        self.box, self.since_detect = None, 0
         self.with_confidence = with_confidence
         self.provider = self.model.pose_model.session.get_providers()[0]
         self.layout = layout
@@ -241,9 +247,33 @@ class Source:
             if threshold is not None:
                 extract_rtmpose.HAND_SCORE_THRESHOLD = float(threshold)
 
+    def forget_person(self):
+        """La prochaine frame cherche la personne : a appeler entre deux videos."""
+        self.box, self.since_detect = None, 0
+
+    def pose(self, frame):
+        """Les points de la personne, comme l extraction qui a fait le dossier.
+
+        detect_every > 1 : la regle de src/asl_citizen/extract.py (process).
+        La personne est cherchee toutes les N frames, ou a chaque frame tant
+        qu elle est perdue ; sa premiere boite sert entre deux ; sans boite,
+        personne. Ce n est pas rtmlib tel quel, qui pose le modele sur
+        l image entiere quand le detecteur ne trouve rien.
+        """
+        if self.detect_every == 1:
+            return self.model(frame)
+        if self.box is None or self.since_detect >= self.detect_every:
+            found = self.model.det_model(frame)
+            self.box = found[0] if len(found) else None
+            self.since_detect = 0
+        self.since_detect += 1
+        if self.box is None:
+            return [], []
+        return self.model.pose_model(frame, bboxes=[self.box])
+
     def process(self, frame):
         height, width = frame.shape[:2]
-        keypoints, scores = self.model(frame)
+        keypoints, scores = self.pose(frame)
 
         dim = FEATURE_DIM + (2 if self.with_confidence else 0)
 
@@ -454,7 +484,7 @@ class Camera:
     """
 
     def __init__(self, index):
-        self.capture = cv2.VideoCapture(index)
+        self.capture = self.open(index)
         self.lock = threading.Lock()
         self.latest = None          # (numero, horodatage de capture, image)
         self.count = 0
@@ -462,6 +492,27 @@ class Camera:
         self.thread = threading.Thread(target=self._read_forever, daemon=True)
         if self.running:
             self.thread.start()
+
+    @staticmethod
+    def open(index):
+        """La webcam, par DirectShow si le pilote par defaut ne rend pas d image.
+
+        Constate le 30 novembre sous Windows : Media Foundation, le pilote par
+        defaut d OpenCV, ouvrait la camera mais read() echouait aussitot ; le
+        fil de lecture s arretait et la demo se fermait sans un mot.
+        DirectShow lisait la meme camera. La frame de test est jetee.
+        """
+        capture = cv2.VideoCapture(index)
+        if capture.isOpened() and capture.read()[0]:
+            return capture
+        capture.release()
+        if os.name == "nt":
+            fallback = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+            if fallback.isOpened() and fallback.read()[0]:
+                print("  webcam : Media Foundation ne rend pas d image, DirectShow utilise")
+                return fallback
+            fallback.release()
+        return capture             # fermee : opened() le signale
 
     def opened(self):
         return self.capture.isOpened()
@@ -651,7 +702,7 @@ def run(camera=0, mode="balanced", tensorrt=None, auto=True):
         tensorrt = trained_on == "tensorrt"
 
     source = Source(mode=mode, with_confidence=confidence, layout=layout,
-                    tensorrt=tensorrt,
+                    tensorrt=tensorrt, detect_every=meta.get("detect_every", 1),
                     gate={key: meta.get(key) for key in
                           ("raw_features", "gate", "gate_inside",
                            "gate_conflict", "gate_soft",
@@ -665,7 +716,8 @@ def run(camera=0, mode="balanced", tensorrt=None, auto=True):
               f"detecteur tourne sur {detector_now} : ~4% des frames different "
               "de l entrainement")
     print(f"Enregistrement {record_seconds:.1f} s, fenetre "
-          f"{'centree sur le signe' if centred else 'au milieu'}")
+          f"{'centree sur le signe' if centred else 'au milieu'}, personne cherchee "
+          f"{'a chaque frame' if source.detect_every == 1 else f'1 frame sur {source.detect_every}'}")
     print(f"Modele : {meta['num_classes']} signes, {meta['feature_dim']} dimensions, "
           f"precision attendue {expected.get('mean', '?')} "
           f"(+-{expected.get('std', '?')}, validation croisee par signeur)")
@@ -673,7 +725,10 @@ def run(camera=0, mode="balanced", tensorrt=None, auto=True):
           "reviennent au repos.")
     print("a : auto / manuel  |  ESPACE : enregistrer a la main  |  "
           "l : squelette  |  q : quitter")
-    print(f"\nSignes connus :\n  {', '.join(classes)}\n")
+    if len(classes) <= 100:
+        print(f"\nSignes connus :\n  {', '.join(classes)}\n")
+    else:
+        print(f"\n{len(classes)} signes connus (liste : 'classes' dans la fiche)\n")
 
     capture = Camera(camera)
     if not capture.opened():
@@ -695,6 +750,7 @@ def run(camera=0, mode="balanced", tensorrt=None, auto=True):
         while True:
             got = capture.grab(last_frame)
             if got is None:
+                print("La webcam ne rend plus d images.")
                 break
             last_frame, captured_at, frame = got
 
@@ -781,7 +837,7 @@ def run(camera=0, mode="balanced", tensorrt=None, auto=True):
                         (width - 150, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                         colour, 1, cv2.LINE_AA)
 
-            cv2.imshow("WLASL50 - RTMPose", frame)
+            cv2.imshow(f"Signify - {meta['num_classes']} signes", frame)
 
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):

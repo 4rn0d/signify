@@ -133,6 +133,9 @@ class WordRecognizer:
         tensorrt = self.meta.get("detector", "cuda") == "tensorrt"
         self.source = word_demo.Source(
             with_confidence=confidence, layout=layout, tensorrt=tensorrt,
+            # Comme l extraction du dossier d entrainement (features_v2 : la
+            # personne cherchee 1 frame sur 5), lu dans la fiche.
+            detect_every=self.meta.get("detect_every", 1),
             gate={key: self.meta.get(key) for key in
                   ("raw_features", "gate", "gate_inside", "gate_conflict",
                    "gate_soft", "extraction_threshold")})
@@ -151,6 +154,9 @@ class WordRecognizer:
         started = time.perf_counter()
         try:
             with self.lock:
+                # Une video neuve : la boite de la personne de la precedente
+                # ne doit pas servir a ses premieres images.
+                self.source.forget_person()
                 while True:
                     ok, frame = capture.read()
                     if not ok:

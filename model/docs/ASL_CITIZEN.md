@@ -1089,9 +1089,24 @@ memorisation. Finer phonology does (`--phonology-set fine`): eleven more
 ASL-LEX components, all visible — minor and second location, contact,
 non-dominant handshape, thumb, repetition, flexion and spread changes, ulnar
 rotation. Its lead held through the cycles (+0.7 to +0.9 at epochs 60, 90 and
-120). One fold only; the 5-fold confirmation is open (§14). The face points
-(`--face`: 20 points after the pose block, mirrored left/right, and 20
-fingertip-to-face distances) are under test.
+120). The face points (`--face`: 20 points after the pose block, mirrored
+left/right, and 20 fingertip-to-face distances) bring nothing on fold 1:
+ensemble 0.8249 and plateau 0.8145, against 0.8267 and 0.8149 without
+(`aslc_kfold_tcn1000_u256_fine_face_f1.json`). The recipe goes without them.
+
+**Confirmed on 5 folds** (`aslc_kfold_tcn1000_u256_fine_5fold.json`, each fold
+run as its own process with `--only-fold`, then `merge_kfold.py`):
+
+```
+                                  par fold                                  moyenne
+ensemble de 5 instantanes   0.8267  0.8037  0.7624  0.7718  0.8010    0.7931 +- 0.0232
+plateau (30 dernieres)                                                0.7817 +- 0.0240
+top-5 (ensemble, tous folds)                                          0.9530
+```
+
+The run also stores the out-of-fold probabilities of the snapshot ensemble,
+the model `train_final` ships, for the confusion matrix (§12, "Where the
+errors are").
 
 ### Where the errors are
 
@@ -1176,22 +1191,121 @@ it (0.236). RTMW is the best published real-time whole-body model (hand AP
 non-commercial. A two-stream model, RTMPose and MediaPipe hands side by side,
 is the open alternative (§14).
 
+### Shipping 1,000 signs (1 December)
+
+`train_final.py` trains the measured recipe on all 30,591 clips (command in
+its docstring) and writes `aslc_tcn1000_rtmpose_s0_k{0-4}.keras` plus its
+card. What it needed:
+- the wider head (`--head-units 512`, `widen_head`), the fine phonology set,
+  and the cyclic rate with its snapshots at the cycle ends (72, 84, 96, 108,
+  120). That is exactly the ensemble the k-fold scored, so the card cites
+  **0.7931 ± 0.0232**, with the single-model plateau (0.7817) beside it.
+- the k-fold's memory measures: epochs streamed in chunks (`EpochChunks`,
+  `train_epoch`), the sequence array filled in place, and the records
+  emptied once copied;
+- the vocabulary in the file names: the 100-sign files would otherwise have
+  been overwritten;
+- a fuller recipe check against the k-fold (head, phonology set, rate),
+  before training. It cites a summary of the result (`.summary.json`),
+  because the full file is 1.1 GB.
+
+No BatchNorm recalibration, since it is unmeasured at 1,000 signs. Training
+took 40 minutes (about 19 s per epoch, with no evaluation).
+
+The demo and the backend load this card first. Two parity fixes:
+- **The person is searched every 5 frames**, as `features_v2` was extracted
+  (`detect_every` in the card). The box is kept in between, and there is no
+  person when no box is found. On 12 clips (1,094 frames), frames whose
+  coordinates differ from the stored features by more than 0.1 shoulder
+  widths fell from 48.5% (detection every frame) to 1.6%. The backend
+  forgets the box between videos.
+- The webcam falls back to DirectShow when Media Foundation opens it but
+  returns no image (seen once on 30 November, when the demo closed silently).
+
+Through the demo's own code on 30 training clips, top-1 was 29/30 and top-5
+30/30. That checks the pipeline, not accuracy. A classification (5 snapshots
+× 2 views, CPU) takes 28 ms.
+
+### The hand threshold, and whether a better detector is worth it (30 November)
+
+Fold 1 of the 1,000-sign 5-fold confirmation, same recipe, snapshot ensemble.
+Bands: share of the sign (signing wrist raised) where the signing hand passes
+0.7.
+
+```
+                                  mains gardees  top-1    main gardee pendant le signe
+                                                          < 50 %    50-75 %   75 %+
+clips                                                      384       651      4926
+seuil 0.7 (recette)                   35.8 %     0.8267    72.7      79.3      84.1
+seuil 0.5                             53.5 %     0.8272    77.3      80.2      83.7
+0.7, repechage geometrique des 0.5    43.5 %     0.8259    77.1      79.9      83.7
+```
+
+- **0.5 ties 0.7 overall.** The gain where the hand is poorly seen is real:
+  +41/-23 clips (p 0.03), against +18/-20 between two identical 0.7 runs. The
+  loss on well-seen clips (-22 net) is within what two identical runs differ
+  by there (+29 net).
+- **The geometric rescue** kept a 0.5-0.7 hand only if its wrist lay within
+  0.25 shoulder widths of the body model's wrist and its wrist-to-knuckle
+  length was plausible. Between 0.5 and 0.7, 7.5% of hands are misplaced and
+  52% have an implausible size (above 0.7: 0.2% misplaced). Throwing those
+  out changed nothing: the model tolerates them. The option was removed from
+  `train_kfold.py`; the run is `aslc_kfold_tcn1000_u256_fine_geo05_f1.json`.
+- 0.7 stays until a live test decides between the two (`WLASL.md` §7.7).
+
+**Where the hand is missing.** The signing hand is the wrist that rises
+furthest in that clip, not a per-signer "dominant hand": that label (the
+wrist that moves more in most of a signer's clips) was wrong for several
+signers. Signers 6 and 17 sign with the hand the model calls left in 97-98%
+of their one-handed clips. Others alternate between sides (9, 40, 49:
+hundreds of clips each way; mirrored recordings and switched hands are not
+told apart). With that label, 6.4% of clips seemed never to show the
+signing hand; with the per-clip signing hand, only 0.2% of one-handed clips
+don't. The side does not matter to the model, which is trained and tested
+mirrored: one-handed clips 80.2% on the model's right hand, 79.3% on its left.
+
+- Of the frames where the signing hand is not kept, 81% come before the sign
+  or after it (hands at rest, often below the frame), and 12% are gaps inside
+  the sign.
+- During the sign, the hand is kept in 94% of frames (median clip). 81% of
+  clips keep it in 75%+ of the sign (top-1 81.3%); the other 19% score 67-74%.
+- Within the same signer, those clips trail the signer's well-seen clips by
+  5.5-11.5 points. If all of them caught up, top-1 would rise by 1.3 points
+  at most. That is an upper bound: signs that are hard to detect may also be
+  hard to recognise.
+- Per signer, accuracy against how much of the sign the hand is kept:
+  rho +0.46 (45 signers).
+
+**Why it is missed.** The pose model was rerun on frames from five of the
+signers with the most poorly-seen clips, and from two well-detected ones. All the videos
+are 640x480, and hand size is about the same (61-83 px wrist to middle
+knuckle, against 72-77). The frames show three causes:
+1. motion blur on fast movements, the main one for signers 6 and 7;
+2. the hand in front of the face;
+3. a correctly placed hand scored only around 0.6.
+
+A better detector on the same pixels cannot do much about the first two. The
+third is what the 0.5 threshold already recovers. (Signer 6's T-shirt has a
+printed hand, which the model picks up when her hand is at rest.)
+
+**Not pursued: re-extracting with a better hand detector.** At most about a
+point is left to gain, and 0.5 already recovers roughly a third of it. The
+dedicated hand model was rejected twice (`WLASL.md` §7.4), and blur is a
+property of the camera. For the demo, the practical lever is lighting: more
+light means a shorter exposure, and less blur.
+
 ---
 
 ## 14. Open items
 
 In order of priority:
 
-1. **Confirm the 1,000-sign recipe on 5 folds**: TCN 256 channels, head 512,
-   fine phonology, cyclic rate (60 constant epochs, then 5 cycles of 12), and
-   the face if fold 1 shows a gain. About 2.5-3 hours.
-2. **Ship a 1,000-sign model.** `train_final.py` ships the 100-sign TCN recipe
-   (with BatchNorm recalibration). It must learn the cyclic rate and its
-   snapshot rule (cycle ends), the wider head, fine phonology and the face,
-   without pretraining. The demo must detect the person every 5 frames, as
-   `features_v2` was extracted, and build the face columns. BatchNorm
-   recalibration at 1,000 signs is unmeasured: its k-fold path still keeps
-   every epoch's probabilities, which no longer fit in memory.
+1. **Confirm the 1,000-sign recipe on 5 folds** — done: 0.7931 ± 0.0232
+   (snapshot ensemble, §12). The face brought nothing and is left out.
+2. **Ship a 1,000-sign model** — done on 1 December (§13, "Shipping 1,000
+   signs"). BatchNorm recalibration at 1,000 signs stays unmeasured, so the
+   shipped model goes without it: the k-fold path for it still keeps every
+   epoch's probabilities, which no longer fit in memory.
 3. **Live testing remains the binding risk**, as in the WLASL phase. Every
    number here comes from held-out ASL Citizen signers.
 4. **App decisions**: numbered variants and ASL-LEX-identical synonyms
@@ -1201,9 +1315,8 @@ In order of priority:
    clips, 7-9 hours with the optimised extractor; broader pretraining is the
    one lever that clearly paid on WLASL (+3.4).
 6. **Data questions left to a k-fold**:
-   - the hand threshold: gating at 0.7 keeps 30-36% of hand slots here against
-     43% on WLASL. Plausible — resting hands are out of frame and most signs
-     are one-handed — but 0.7 was tuned on WLASL;
+   - the hand threshold: 0.5 ties 0.7 on fold 1, gaining where the hand is
+     poorly seen (§13). A live test decides;
    - clips under 24 fps (2.6%, P49 alone 1,205 of them) are resampled with
      duplicate frames, as a slow webcam would be in the demo: with and without
      them;
@@ -1228,9 +1341,140 @@ In order of priority:
 
    Not pursued: self-supervised masked-pose pretraining (meant for scarce
    labels; there are 83,000 labelled clips), 3D (RTMW3D's hand depth is
-   unusable, `WLASL.md` §7.4), and a dedicated hand model. The phonology source
+   unusable, `WLASL.md` §7.4), a dedicated hand model, and re-extracting
+   with a better hand detector (§13: at most about a point). The phonology source
    cited in planning (Kezar, Thomason & Sehyr, *Improving Sign Recognition with
-   Phonology*, 2023) was quoted from memory and not checked.
+   Phonology*, 2023) was quoted from memory and not checked; it was checked on
+   2 December (`REFERENCES.md` §4).
+
+   Update, 2 December: the ST-GCN and its learned graph were built on
+   1 December (fold 1: 87.9% against the TCN's 82.7%; write-up pending). The
+   skeleton streams and the rest now follow the plan below.
 9. **Environment fragility**: any `pip install` depending on `onnxruntime`
    reinstalls the CPU build over the GPU one. The repair is in §4; the
    extractor refuses to run in that state, the demo only prints a warning.
+
+### Model improvements to explore (2 December)
+
+Where things stand: one ST-GCN scores 87.9% on fold 1, and averaging five
+separately trained ST-GCN runs gives 89.6%. That is more than any single
+change tested on fold 1: the face, hand threshold 0.5 and spatial
+augmentation all fell within run-to-run noise. The papers behind each item,
+with their numbers, are in `REFERENCES.md` §4.
+
+**How each test is judged.** 14% of fold-1 clips flip between right and wrong
+from one run to the next, so a single run cannot see a change under about
+0.5 points. A new model is compared with a second baseline run, or averaged
+with the baseline. The pair must beat about 89.0%, which is what a second
+baseline run adds.
+
+In planned order:
+
+1. **One model per view of the skeleton** (SL-GCN). Four models, each fed one
+   view: joints (`pos,rel`), bones, joint motion, bone motion. They are then
+   averaged. Our ST-GCN feeds all four views to one model.
+   - On AUTSL, the four averaged beat the best single view by +0.43.
+   - It also tests whether different inputs give more diverse models than a
+     new random start. Our only same-recipe pair gained +0.62; pairs of
+     variants gained +0.8 to +1.45.
+   - Run on 2 December, as `_stgcn72_{bone,jmotion,joint,bmotion}_f1`. The
+     `bone_motion` input was added to `stgcn.py` for it. Only the skeleton
+     input changed; the hand-crafted side input stayed on.
+   - **Result: not adopted.** Each view alone scores below the all-view
+     model, and averaging the views does not make up for it.
+
+     ```
+     fold 1, top-1               single views                      all-view runs
+     one model                   joint 87.1, bone 86.7,            87.9
+                                 joint motion 82.8, bone motion 82.6
+     two models                  88.2-88.3 (pairs of views)        89.0 (88.5-89.5)
+     three models                88.8 (joint + bone + joint motion) 89.3 (89.0-89.6)
+     four models                 88.9 (the four views)             89.4 (89.2-89.7)
+     errors shared in a pair     63-68%                            69-74%
+     ```
+
+     - The views do make more different mistakes than two all-view runs, but
+       not enough to make up for being individually weaker.
+     - SL-GCN's weights (motion views at half weight) change nothing: 88.85.
+     - The four views added to the five all-view runs take 89.55 to 89.70.
+       That is not worth four more models in the demo.
+     - Our ST-GCN already sees every view in one model, so splitting them
+       mostly loses information. On AUTSL, too, the four views beat the best
+       single model by only +0.43.
+     - This also answers whether different inputs beat a new random start:
+       they diversify more, but cost more accuracy than that buys. Training
+       the same all-view model several times is the better ensemble.
+2. **Label smoothing aimed at similar signs** (NLA-SLR). The smoothing share
+   goes to each sign's twins (numbered variants, a shared Signbank entry, the
+   same ASL-LEX meanings), not evenly to all 1,000 signs.
+   - It targets the largest error group: 31% of fold-1 errors go to a
+     same-meaning twin.
+   - NLA-SLR: similar-meaning look-alikes 50.5 → 64.4; overall +1.2 on
+     WLASL2000.
+   - Only the loss changes; nothing changes in the demo.
+   - **Result (2 December): no effect, not adopted.**
+
+     ```
+     fold 1, epoch 72                     twin smoothing   baseline
+     top-1                                87.72            87.90   (fixed 215, broken 226, p 0.63)
+     clips of the 172 signs with twins    73.53            73.43   (fixed 82, broken 81)
+     clips of the other signs             90.68            90.91
+     errors that go to a twin             213              214     (five all-view runs: 205-214)
+     averaged with the baseline           88.56            88.82   (another all-view run, 88.52-89.13)
+     ```
+
+     The signs with twins are where the errors concentrate (73.5% against
+     90.9% elsewhere), but softening their targets does not separate them.
+     The model already ranks the twin second (top-2 95%); the smoothing
+     takes pressure off without adding any information that would tell the
+     two apart. NLA-SLR's gain was at about 60% accuracy on WLASL, whose
+     labels are noisier.
+   - Run as `_stgcn72_twins05_f1`.
+     `--smoothing-twins 0.5` gives half of the 0.1 smoothing to the sign's
+     twins, split equally between them. Twins here are numbered variants plus
+     a shared Signbank entry: 172 of the 1,000 signs have at least one.
+     Sharing an English translation was rejected as too loose: BIRD would
+     have 29 "twins", BREAD among them. With 0, or for a sign without twins,
+     the target is exactly Keras's smoothing (checked).
+3. **SL-GCN's missing pieces.** We already have the two pieces SL-GCN found
+   essential: the reduced skeleton and keypoint augmentation. The three we
+   lack, with SL-GCN's loss on AUTSL when each is removed:
+   - attention over space, time and channels: −1.49;
+   - decoupled graph convolution: −0.36;
+   - DropGraph: −0.21.
+
+   They would be ported from its public PyTorch code.
+4. **Mixing in word meanings** (NLA-SLR inter-modality mixup), for
+   look-alikes with different meanings: +5.1 on them, +1.25 overall on
+   WLASL2000. It is the heaviest code on the list, so only if item 2 helps.
+   Item 2 did not help (2 December): deferred.
+5. **5-fold confirmation** of the winning recipe. Then final training of
+   several models, shipped as an ensemble instead of snapshots of one run.
+6. **Each model also learns the ensemble's averaged prediction**
+   (self-distillation, as in MSKA and TwoStream-SLR). This keeps the
+   ensemble's accuracy at one model's cost, if the demo's CPU cannot run
+   several models. The averaged targets must come from models that never saw
+   the test signers, or the k-fold score is inflated.
+
+Standing check, and parked:
+
+- **Averaging raw scores instead of probabilities**: tested on 2 December, no
+  gain (89.50% against 89.55% for five ST-GCNs). Hrúz et al.'s +3.0 came from
+  mixing video and skeleton models. It costs nothing to re-check whenever a
+  different model family joins.
+- **A video model**: the most different possible addition (+2.9 to +5.9 from
+  mixing families, Hrúz et al.). But the demo would have to process the
+  camera frames. Parked.
+
+Also noted, not planned for now:
+
+- **Mouth cues for specific pairs** (JSL-DC): a small classifier for each
+  confusable pair, consulted only when the first answer falls in that pair.
+  It gained +7 to +10 F1 on those pairs and +0.6 overall. The demo would need
+  face points.
+- **Likely wrong labels**: 139 fold-1 clips get the same wrong sign from all
+  five runs at ≥ 0.7 confidence. Of those, 52 go to a twin, 22 to a sign
+  ASL-LEX codes identically, and 65 to another sign. JSL-DC's review rejected
+  9.8% of the clips for its confusable signs as wrong variants. Watching these
+  clips locally would show how much of the remaining error can be fixed at
+  all.

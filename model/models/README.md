@@ -18,7 +18,14 @@ tree: only the cards and the result JSONs are committed.
 | file | role |
 |---|---|
 | `aslc_kfold_<tag>.json` | k-fold results, written by `src/core/train_kfold.py` (`.partial.json` while a run is going) |
-| `aslc_gru_rtmpose*.keras` + `aslc_gru_rtmpose.meta.json` | the shipped model, once `src/core/train_final.py` has built it. The demo loads it first |
+| `aslc_kfold_<tag>.summary.json` | the same result without `out_of_fold` (the per-clip probabilities: 140 MB to 1.1 GB at 1,000 signs), so `train_final.py --kfold` can cite it without loading them. **At 1,000 signs only the summary is committed**: the full file is over GitHub's 100 MB limit and derived from ASL Citizen, so `.gitignore` keeps it local |
+| `aslc_tcn1000_rtmpose_s0_k{0-4}.keras` + `aslc_tcn1000_rtmpose.meta.json` | **the shipped model**: 1,000 signs, 5 snapshots at the cycle ends (epochs 72-120), 0.7931 ± 0.0232 on 5 signer folds. The demo and the backend load it first |
+| `aslc_tcn_rtmpose_s0_k{0-4}.keras` + `aslc_tcn_rtmpose.meta.json` | the 100-sign TCN, 0.8889. Used when the 1,000-sign card is absent; `--card` selects it |
+| `aslc_gru_rtmpose*.keras` + `aslc_gru_rtmpose.meta.json` | the 100-sign GRU baseline, 0.8610 |
+
+`train_final.py` puts the vocabulary in the file names when it is not 100
+(`aslc_tcn1000_*`): without it, the 1,000-sign model would have overwritten the
+100-sign weights.
 
 Pretrainings kept by `--pretrain-cache` are not here: they live in
 `data/asl_citizen/pretrain_cache/`, since they are derived from ASL Citizen

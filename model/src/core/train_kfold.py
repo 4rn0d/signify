@@ -38,6 +38,8 @@ import numpy as np
 # n est plus dans le chemin d import, d ou cet ajout explicite.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import timebase  # noqa: E402
+import stgcn  # noqa: E402
+from stgcn import stgcn_trunk  # noqa: E402
 import tensorflow as tf
 import keras
 from tensorflow.keras import layers, models
@@ -551,7 +553,45 @@ def drop_frames_all(batch, drop):
     return batch[np.arange(len(batch))[:, None], np.maximum.accumulate(kept, axis=1)]
 
 
-def augment_batch_fast(batch, rng, layout=None, hand_dropout=0.0):
+def spatial_transform(batch, rng, layout, rotation=0.0, scale=0.0, shear=0.0):
+    """Rotation, echelle et cisaillement 2D, tires par clip, appliques a TOUS
+    les points (mains, pose, visage) autour de l origine, le milieu des
+    epaules.
+
+    Ajoute le 1er decembre pour le ST-GCN, qui memorise ses clips
+    d entrainement (99 % contre 88 % sur les signeurs nouveaux) alors que
+    l augmentation ne touchait jusque-la que le temps (time warp, frames
+    retirees), le bruit et le miroir : rien ne changeait l angle de la
+    camera, la posture ni la carrure. C est l augmentation standard des
+    modeles de squelette. Lineaire et sans translation : une main absente
+    (zero) le reste. Les colonnes derivees sont calculees apres, sur les
+    points transformes, donc restent coherentes.
+    """
+    n = batch.shape[0]
+    theta = np.deg2rad(rng.uniform(-rotation, rotation, n))
+    factor = rng.uniform(1.0 - scale, 1.0 + scale, n)
+    sx, sy = rng.uniform(-shear, shear, (2, n))
+    cos, sin = np.cos(theta), np.sin(theta)
+    # M = rotation @ cisaillement, puis l echelle ; un point est un vecteur
+    # ligne (x, y), d ou la transposee dans l einsum.
+    matrix = np.empty((n, 2, 2), np.float32)
+    matrix[:, 0, 0] = (cos - sin * sy) * factor
+    matrix[:, 0, 1] = (cos * sx - sin) * factor
+    matrix[:, 1, 0] = (sin + cos * sy) * factor
+    matrix[:, 1, 1] = (sin * sx + cos) * factor
+    step = layout.coords
+    pose_end = batch.shape[-1] - layout.tail
+    x_cols = np.r_[np.arange(0, 2 * layout.hand_block, step),
+                   np.arange(layout.pose_start, pose_end, step)]
+    points = np.stack([batch[..., x_cols], batch[..., x_cols + 1]], axis=-1)
+    moved = np.einsum("ntpc,ndc->ntpd", points, matrix)
+    out = batch.copy()
+    out[..., x_cols] = moved[..., 0]
+    out[..., x_cols + 1] = moved[..., 1]
+    return out
+
+
+def augment_batch_fast(batch, rng, layout=None, hand_dropout=0.0, spatial=None):
     """augment_batch sans boucle Python : memes augmentations, memes
     probabilites, tirees pour tout le lot a la fois.
 
@@ -568,6 +608,12 @@ def augment_batch_fast(batch, rng, layout=None, hand_dropout=0.0):
 
     dropping = rng.random(n) < 0.3
     out = drop_frames_all(out, (rng.random((n, frames)) < 0.1) & dropping[:, None])
+
+    if spatial:
+        # Tire seulement quand l option est la : sans elle, la suite des
+        # tirages, donc chaque run d avant, reste identique.
+        out = spatial_transform(out, rng, layout or Layout.from_dim(out.shape[-1]),
+                                *spatial)
 
     noisy = rng.random(n) < 0.5
     if noisy.any():
@@ -1152,47 +1198,6 @@ def add_rich_features(batch, layout=None):
 # 9-12 ; annulaire 13-16 ; auriculaire 17-20), main gauche puis droite, puis
 # les 9 points de pose dans l ordre de la disposition brute : nez, epaules,
 # coudes, poignets, hanches (gauche puis droite a chaque fois).
-HAND_JOINTS = 21
-POSE_JOINTS = 9
-SKELETON_JOINTS = 2 * HAND_JOINTS + POSE_JOINTS   # 51
-
-
-def skeleton_edges():
-    """Les os : qui est relie a qui."""
-    hand = [(0, 1), (1, 2), (2, 3), (3, 4)]                      # pouce
-    for base in (5, 9, 13, 17):                                  # 4 doigts
-        hand += [(0, base), (base, base + 1), (base + 1, base + 2),
-                 (base + 2, base + 3)]
-    hand += [(5, 9), (9, 13), (13, 17)]                          # paume
-    edges = []
-    for offset in (0, HAND_JOINTS):
-        edges += [(a + offset, b + offset) for a, b in hand]
-    nose, l_sh, r_sh, l_el, r_el, l_wr, r_wr, l_hip, r_hip = range(
-        2 * HAND_JOINTS, SKELETON_JOINTS)
-    edges += [(nose, l_sh), (nose, r_sh), (l_sh, r_sh), (l_sh, l_el),
-              (l_el, l_wr), (r_sh, r_el), (r_el, r_wr), (l_sh, l_hip),
-              (r_sh, r_hip), (l_hip, r_hip)]
-    # Le lien qui fait UN squelette : le poignet du modele de pose et celui
-    # du modele de main. COCO-WholeBody range la main gauche de la personne
-    # en premier, comme son poignet gauche : meme cote.
-    edges += [(l_wr, 0), (r_wr, HAND_JOINTS)]
-    return edges
-
-
-def skeleton_adjacency():
-    """Adjacence avec boucles, normalisee D^-1/2 (A + I) D^-1/2.
-
-    Une seule partition de voisinage, la ou le ST-GCN original en distingue
-    trois (soi, vers le centre, vers l exterieur) : trois fois moins de
-    parametres de graphe, pour rester dans notre regime de donnees.
-    """
-    a = np.eye(SKELETON_JOINTS, dtype=np.float32)
-    for i, j in skeleton_edges():
-        a[i, j] = a[j, i] = 1.0
-    inv = 1.0 / np.sqrt(a.sum(axis=1))
-    return (a * inv[:, None] * inv[None, :]).astype(np.float32)
-
-
 @keras.saving.register_keras_serializable(package="signify")
 class Columns(layers.Layer):
     """Colonnes [start, end) du vecteur par frame : sans Lambda, que Keras 3
@@ -1207,75 +1212,6 @@ class Columns(layers.Layer):
 
     def get_config(self):
         return {**super().get_config(), "start": self.start, "end": self.end}
-
-
-@keras.saving.register_keras_serializable(package="signify")
-class SkeletonNodes(layers.Layer):
-    """Vecteur brut par frame -> (frames, 51 articulations, 4 canaux).
-
-    Canaux : x, y, presence, confiance. Les colonnes brutes sont celles de
-    frame_features : main gauche (0-41), main droite (42-83), drapeaux (84,
-    85), pose (86-103), puis les deux confiances de main (104, 105) si
-    elles sont la. Les points de pose sont toujours presents, confiance 1.
-    Le modele recoit donc EXACTEMENT les memes colonnes que le GRU, et tout
-    l amont — filtrage, miroir, fenetre, TTA — reste inchange.
-    """
-
-    def __init__(self, raw_dim, **kwargs):
-        super().__init__(**kwargs)
-        self.raw_dim = int(raw_dim)
-        hands = list(range(0, 4 * HAND_JOINTS, 2))
-        pose = list(range(4 * HAND_JOINTS + 2, 4 * HAND_JOINTS + 2 + 2 * POSE_JOINTS, 2))
-        self.x_index = hands + pose
-        self.y_index = [i + 1 for i in self.x_index]
-        flags = [4 * HAND_JOINTS] * HAND_JOINTS + [4 * HAND_JOINTS + 1] * HAND_JOINTS
-        self.flag_index = flags
-        tail = 4 * HAND_JOINTS + 2 + 2 * POSE_JOINTS            # 104
-        self.conf_index = ([tail] * HAND_JOINTS + [tail + 1] * HAND_JOINTS
-                           if self.raw_dim >= tail + 2 else flags)
-
-    def call(self, inputs):
-        x = tf.gather(inputs, self.x_index, axis=-1)
-        y = tf.gather(inputs, self.y_index, axis=-1)
-        ones = tf.ones_like(x[..., :POSE_JOINTS])
-        presence = tf.concat([tf.gather(inputs, self.flag_index, axis=-1), ones], -1)
-        confidence = tf.concat([tf.gather(inputs, self.conf_index, axis=-1), ones], -1)
-        return tf.stack([x, y, presence, confidence], axis=-1)
-
-    def get_config(self):
-        return {**super().get_config(), "raw_dim": self.raw_dim}
-
-
-@keras.saving.register_keras_serializable(package="signify")
-class GraphConv(layers.Layer):
-    """Un pas dans l ESPACE : chaque articulation melange ses canaux, puis
-    recoit la moyenne de ses voisines le long des os.
-
-    `importance` est un poids appris par paire d articulations, multiplie a
-    l adjacence comme dans le ST-GCN original : le modele peut renforcer un
-    os utile (le bout de l index et sa phalange) et en eteindre un autre.
-    """
-
-    def __init__(self, units, **kwargs):
-        super().__init__(**kwargs)
-        self.units = int(units)
-        self.adjacency = tf.constant(skeleton_adjacency())
-
-    def build(self, input_shape):
-        self.kernel = self.add_weight(name="kernel", shape=(input_shape[-1], self.units),
-                                      initializer="glorot_uniform")
-        self.bias = self.add_weight(name="bias", shape=(self.units,), initializer="zeros")
-        self.importance = self.add_weight(
-            name="importance", shape=(SKELETON_JOINTS, SKELETON_JOINTS),
-            initializer="ones")
-
-    def call(self, inputs):
-        h = tf.einsum("btvc,co->btvo", inputs, self.kernel)
-        h = tf.einsum("btvo,vw->btwo", h, self.adjacency * self.importance)
-        return h + self.bias
-
-    def get_config(self):
-        return {**super().get_config(), "units": self.units}
 
 
 @keras.saving.register_keras_serializable(package="signify")
@@ -1393,53 +1329,38 @@ def build_tcn(num_classes, units, feature_dim, project, readout="mean",
     return models.Model(inputs, _classifier(x, num_classes), name="tcn")
 
 
-def build_stgcn(num_classes, units, feature_dim, raw_dim):
-    """ST-GCN allege : 5 blocs graphe-puis-temps, ~300-400k parametres.
+def build_stgcn(num_classes, feature_dim, raw_dim, gcn=None):
+    """ST-GCN reconstruit pour 1000 signes : le tronc est dans stgcn.py.
 
-    Chaque bloc : un pas dans l espace (GraphConv), un pas dans le temps
-    (convolution de noyau 9 sur les frames, articulation par articulation),
-    et un raccourci residuel. Le temps est sous-echantillonne 80 -> 40 -> 20
-    dans deux blocs, comme dans l original, pour tenir sur CPU.
-
-    Les colonnes au-dela des colonnes brutes (scalaires derives, courbures
-    des doigts) passent par un petit flux a part : lancer avec et sans
-    --rich / --handshape-full dit directement si le graphe apprend la forme
-    de la main tout seul.
+    Par frame, le tronc rend la moyenne de ses points apres les blocs
+    graphe-puis-temps. Les colonnes derivees (scalaires riches, forme de la
+    main, distances au visage) passent par un petit flux temporel ramene a
+    la meme cadence, et les deux sont joints AVANT l attention : elle choisit
+    les frames du signe sur les deux a la fois. Puis la tete commune.
     """
     if raw_dim is None:
         raise ValueError("stgcn a besoin de raw_dim, le nombre de colonnes brutes")
+    gcn = dict(gcn or {})
+    derived_stream = gcn.pop("derived", True)
     inputs = layers.Input(shape=(MAX_LEN, feature_dim))
-    x = SkeletonNodes(raw_dim, name="skeleton")(inputs)
-    x = layers.BatchNormalization(name="skeleton_bn")(x)
-    plan = [(units // 2, 1), (units // 2, 1), (units, 2), (units, 1), (units, 2)]
-    for i, (channels, stride) in enumerate(plan):
-        residual = x
-        y = GraphConv(channels, name=f"gcn{i}")(x)
-        y = layers.BatchNormalization(name=f"gcn{i}_bn")(y)
-        y = layers.ReLU(name=f"gcn{i}_relu")(y)
-        y = layers.Conv2D(channels, (9, 1), strides=(stride, 1), padding="same",
-                          name=f"gcn{i}_time")(y)
-        y = layers.BatchNormalization(name=f"gcn{i}_time_bn")(y)
-        y = layers.Dropout(0.3, name=f"gcn{i}_drop")(y)
-        if stride != 1 or residual.shape[-1] != channels:
-            residual = layers.Conv2D(channels, 1, strides=(stride, 1),
-                                     name=f"gcn{i}_res")(residual)
-            residual = layers.BatchNormalization(name=f"gcn{i}_res_bn")(residual)
-        x = layers.ReLU(name=f"gcn{i}_out")(layers.Add(name=f"gcn{i}_add")([y, residual]))
-    x = layers.GlobalAveragePooling2D(name="pool")(x)
-    if feature_dim > raw_dim:
+    x = stgcn_trunk(inputs, raw_dim, **gcn)
+    if derived_stream and feature_dim > raw_dim:
+        reduction = MAX_LEN // int(x.shape[1])
         derived = Columns(raw_dim, feature_dim, name="derived")(inputs)
-        derived = layers.Conv1D(32, 9, padding="same", activation="relu",
-                                name="derived_conv")(derived)
-        derived = layers.GlobalAveragePooling1D(name="derived_pool")(derived)
+        derived = layers.Conv1D(64, 9, padding="same", name="derived_conv")(derived)
+        derived = layers.BatchNormalization(name="derived_bn")(derived)
+        derived = layers.ReLU(name="derived_relu")(derived)
+        if reduction > 1:
+            derived = layers.AveragePooling1D(reduction, name="derived_pool")(derived)
         x = layers.Concatenate(name="merge")([x, derived])
+    x = AttentionPool(name="attention")(x)
     return models.Model(inputs, _classifier(x, num_classes), name="stgcn")
 
 
 def build_model(num_classes, units=96, feature_dim=155, cell="gru",
                 label_smoothing=0.0, project=0, raw_dim=None, readout="last",
                 clipnorm=None, layer_norm=False, tcn_norm="none", tcn_kernel=3,
-                tcn_spatial_dropout=False, tcn_dropout_end=False):
+                tcn_spatial_dropout=False, tcn_dropout_end=False, gcn=None):
     """cell : 'gru', 'lstm', 'stack' (une couche de chaque), 'tcn' ou 'stgcn'.
 
     readout, pour les cellules recurrentes : 'last' lit l etat final (WLASL),
@@ -1459,18 +1380,14 @@ def build_model(num_classes, units=96, feature_dim=155, cell="gru",
     Les empiler n'ajoute donc pas d'information : c'est teste ici pour le
     verifier, pas parce qu'on l'attend.
     """
-    loss = (
-        tf.keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing)
-        if label_smoothing > 0
-        else "sparse_categorical_crossentropy"
-    )
+    loss = sign_loss(label_smoothing, num_classes)
     if cell in ("tcn", "stgcn"):
         model = (build_tcn(num_classes, units, feature_dim, project, readout=readout,
                            norm=tcn_norm, kernel=tcn_kernel,
                            spatial_dropout=tcn_spatial_dropout,
                            dropout_end=tcn_dropout_end)
                  if cell == "tcn"
-                 else build_stgcn(num_classes, units, feature_dim, raw_dim))
+                 else build_stgcn(num_classes, feature_dim, raw_dim, gcn))
         model.compile(optimizer=tf.keras.optimizers.Adam(1e-3, clipnorm=clipnorm),
                       loss=loss, metrics=["accuracy"])
         return model
@@ -1544,11 +1461,7 @@ def build_model(num_classes, units=96, feature_dim=155, cell="gru",
 
     # sparse_categorical_crossentropy ne gere pas le lissage ; avec lissage
     # on passe donc par des labels one-hot.
-    loss = (
-        tf.keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing)
-        if label_smoothing > 0
-        else "sparse_categorical_crossentropy"
-    )
+    loss = sign_loss(label_smoothing, num_classes)
 
     model.compile(
         optimizer=tf.keras.optimizers.Adam(1e-3, clipnorm=clipnorm),
@@ -1582,9 +1495,8 @@ PRETRAIN_CODE = (Layout, load_sequences, top_glosses, signer_folds, pad_sequence
                  mirror, time_warp, augment_batch, drop_hand, add_velocity,
                  real_lengths, warp_all, drop_frames_all, augment_batch_fast,
                  drop_z_indices, add_depth_proxy, gate_hands, add_handshape,
-                 add_symmetry, add_rich_features, skeleton_edges, skeleton_adjacency,
-                 Columns, SkeletonNodes, GraphConv, AttentionPool, _classifier,
-                 build_tcn, build_stgcn, build_model, timebase, add_face_features)
+                 add_symmetry, add_rich_features, Columns, AttentionPool, _classifier,
+                 build_tcn, build_stgcn, build_model, timebase, add_face_features, stgcn)
 
 # Options qui n agissent qu APRES le pre-entrainement : les changer reprend le
 # cache. Toute autre option le rend perime, y compris celles qui ne changent
@@ -1714,6 +1626,87 @@ def phonology_table(features_dir, components=PHONOLOGY):
             for gloss, code in codes.items() if code in lex}
 
 
+# --smoothing-twins : une part du lissage va aux jumeaux du signe au lieu
+# d etre etalee sur tout le vocabulaire (NLA-SLR, Zuo et al. CVPR 2023, en
+# plus simple : une part fixe pour des jumeaux connus, pas une similarite de
+# mots). Jumeaux : variante numerotee de la meme glose (FINE1/FINE2) ou meme
+# entree Signbank dans ASL-LEX (SPECIAL1/UNIQUE) ; 172 des 1000 signes en ont,
+# et 31 % des erreurs du fold 1 vont a l un d eux. Le partage par mots
+# anglais d ASL-LEX a ete ecarte : trop large (BIRD aurait 29 jumeaux, dont
+# BREAD). Pose par main() avant la construction des modeles ; None = le
+# lissage habituel de Keras.
+TWIN_TARGETS = None
+
+
+def twin_groups(features_dir, glosses):
+    """Pour chaque glose, dans l ordre des classes, les indices de ses jumeaux."""
+    ranked = os.path.join(os.path.dirname(os.path.normpath(features_dir)),
+                          "ranked_signs.json")
+    with open(ranked, encoding="utf-8") as handle:
+        codes = {s["gloss"]: s["code"] for s in json.load(handle)}
+    with open(ASL_LEX_PATH, encoding="latin-1") as handle:
+        lex = {row["Code"]: row for row in csv.DictReader(handle)}
+
+    def lemma(gloss):
+        return (lex.get(codes.get(gloss), {}).get("SignBankLemmaID") or "").strip()
+
+    base = [g.rstrip("0123456789") for g in glosses]
+    lemmas = [lemma(g) for g in glosses]
+    return [[j for j in range(len(glosses))
+             if j != i and (base[j] == base[i] or (lemmas[i] and lemmas[j] == lemmas[i]))]
+            for i in range(len(glosses))]
+
+
+def twin_targets(groups, smoothing, share):
+    """(C, C) float32 : la cible de chaque classe, lignes de somme 1.
+
+    Sans jumeau, exactement le lissage de Keras : 1 - e + e/C sur la vraie
+    classe, e/C partout ailleurs. Avec jumeaux, la part `share` du lissage
+    leur va a parts egales, le reste reste etale comme chez Keras.
+    """
+    size = len(groups)
+    targets = np.full((size, size), smoothing / size, np.float32)
+    for i, twins in enumerate(groups):
+        if twins:
+            targets[i] = smoothing * (1.0 - share) / size
+            targets[i, twins] += smoothing * share / len(twins)
+        targets[i, i] += 1.0 - smoothing
+    return targets
+
+
+def set_twin_targets(targets):
+    global TWIN_TARGETS
+    TWIN_TARGETS = targets
+
+
+class TargetCrossentropy(keras.losses.Loss):
+    """Entropie croisee contre la ligne de `targets` de la vraie classe.
+
+    y_true arrive en one-hot, comme pour le lissage de Keras (voir la
+    preparation des lots). Pas d enregistrement : la table ferait 1 million
+    de nombres dans la configuration, et le k-fold ne sauve pas ses modeles.
+    """
+
+    def __init__(self, targets, name="twin_smoothing", **kwargs):
+        super().__init__(name=name, **kwargs)
+        self.table = tf.constant(np.asarray(targets, np.float32))
+
+    def call(self, y_true, y_pred):
+        soft = tf.matmul(tf.cast(y_true, "float32"), self.table)
+        return keras.losses.categorical_crossentropy(soft, tf.cast(y_pred, "float32"))
+
+
+def sign_loss(label_smoothing, num_classes):
+    """La perte du signe : clairsemee sans lissage, one-hot lissee sinon,
+    lissee vers les jumeaux avec --smoothing-twins (table a la taille du
+    vocabulaire cible ; --smoothing-twins refuse le pre-entrainement)."""
+    if label_smoothing <= 0:
+        return "sparse_categorical_crossentropy"
+    if TWIN_TARGETS is not None and TWIN_TARGETS.shape[0] == num_classes:
+        return TargetCrossentropy(TWIN_TARGETS)
+    return tf.keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing)
+
+
 def masked_sparse_crossentropy(y_true, y_pred):
     """Entropie croisee qui ignore les etiquettes -1 (composante inconnue)."""
     y_true = tf.cast(tf.reshape(y_true, [-1]), tf.int32)
@@ -1777,10 +1770,9 @@ def add_phonology_heads(model, sizes, weight, clipnorm=None, label_smoothing=0.0
     heads = [layers.Dense(size, activation="softmax", name=f"phonology_{i}")
              for i, size in enumerate(sizes)]
     trainer = models.Model(model.inputs, [model.outputs[0]] + [h(trunk) for h in heads])
-    sign_loss = (tf.keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing)
-                 if label_smoothing > 0 else "sparse_categorical_crossentropy")
+    main_loss = sign_loss(label_smoothing, model.outputs[0].shape[-1])
     trainer.compile(optimizer=tf.keras.optimizers.Adam(1e-3, clipnorm=clipnorm),
-                    loss=[sign_loss] + [masked_sparse_crossentropy] * len(sizes),
+                    loss=[main_loss] + [masked_sparse_crossentropy] * len(sizes),
                     loss_weights=[1.0] + [weight] * len(sizes),
                     metrics=[["accuracy"]] + [[] for _ in sizes])
     return trainer, heads
@@ -1858,8 +1850,7 @@ def widen_head(model, units, dropout, label_smoothing=0.0, clipnorm=None):
     output = layers.Dense(model.layers[-1].units, activation="softmax",
                           name="output_wide")(x)
     wide = models.Model(model.inputs, output)
-    loss = (tf.keras.losses.CategoricalCrossentropy(label_smoothing=label_smoothing)
-            if label_smoothing > 0 else "sparse_categorical_crossentropy")
+    loss = sign_loss(label_smoothing, model.layers[-1].units)
     wide.compile(optimizer=tf.keras.optimizers.Adam(1e-3, clipnorm=clipnorm),
                  loss=loss, metrics=["accuracy"])
     return wide
@@ -2043,6 +2034,12 @@ class EpochChunks:
 # morceaux d EpochChunks, fit() les attendait (5 s par epoch) et le pic
 # montait de 2.8 Go.
 SPAN_BATCHES = 64
+# Mesure le 1er decembre sur le ST-GCN a 1000 signes (GPU a 79 % en moyenne,
+# un arret de 0.2-0.5 s par appel de fit()) : enchainer 8 ou 32 lots par appel
+# au GPU (compile(steps_per_execution)) ou allonger les tranches a 128 ou 256
+# lots ne gagnait que 0 a 5.6 % par epoch, pour plusieurs minutes de
+# compilation. Le GPU est occupe par les nombreuses petites operations du
+# modele, pas par l aller-retour avec Python. Non retenu.
 
 
 def train_epoch(trainer, x, y, batch_size, span=SPAN_BATCHES):
@@ -2112,23 +2109,37 @@ class EpochRecord:
     def __init__(self, test_y, window, snapshots=()):
         self.test_y, self.window = test_y, window
         self.accuracy, self.window_sum = [], None
+        # Epochs de la fenetre reellement evaluees (--eval-every) : la moyenne
+        # des probabilites de fin se divise par elles, pas par 30.
+        self.window_count = 0
         # Epochs (1 = la premiere) des instantanes : leurs probabilites sont
         # gardees, une matrice chacune, pour mesurer leur ensemble.
         self.snapshots, self.snapshot_sum = set(snapshots), None
 
     def append(self, probabilities):
+        """None : epoch non evaluee (--eval-every), precision inconnue."""
         epoch = len(self.accuracy)
+        if probabilities is None:
+            self.accuracy.append(None)
+            return
         self.accuracy.append(float((probabilities.argmax(axis=1) == self.test_y).mean()))
         if epoch in self.window:
             # 0 + ... : comme sum(), qui part de 0, dans l ancien calcul.
             self.window_sum = (0 + probabilities if self.window_sum is None
                                else self.window_sum + probabilities)
+            self.window_count += 1
         if epoch + 1 in self.snapshots:
             self.snapshot_sum = (0 + probabilities if self.snapshot_sum is None
                                  else self.snapshot_sum + probabilities)
 
     def __len__(self):
         return len(self.accuracy)
+
+
+def plateau_of(curve):
+    """La moyenne des 30 dernieres epochs, sans celles que --eval-every n a
+    pas evaluees (None)."""
+    return float(np.mean([a for a in curve[-30:] if a is not None]))
 
 
 def json_default(value):
@@ -2272,6 +2283,40 @@ def main():
     parser.add_argument("--tcn-dropout-end", action="store_true",
                         help="TCN : un seul dropout apres le dernier bloc, aucun "
                              "dans les blocs (aucune BatchNorm ne le suit alors)")
+    parser.add_argument("--gcn-channels", default="64,64,128,128,256,256",
+                        help="ST-GCN : largeur de chaque bloc (multiples de 4). "
+                             "--units ne s y applique pas")
+    parser.add_argument("--gcn-strides", default="1,1,2,1,2,1",
+                        help="ST-GCN : pas dans le temps de chaque bloc ; leur "
+                             "produit doit diviser 80")
+    parser.add_argument("--gcn-adaptive", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="ST-GCN : graphe appris par-dessus le squelette (AAGCN)")
+    parser.add_argument("--gcn-dropout", type=float, default=0.2,
+                        help="ST-GCN : canaux retires a la sortie de chaque bloc")
+    parser.add_argument("--gcn-inputs", default="pos,rel,bone,motion",
+                        help="ST-GCN : canaux par point parmi pos, rel (relatif au "
+                             "poignet de sa main), bone, motion, bone_motion ; "
+                             "presence et confiance toujours")
+    parser.add_argument("--gcn-derived", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="ST-GCN : les colonnes construites a la main (--rich, "
+                             "--handshape-full) en flux a part, joint avant "
+                             "l attention. --no-gcn-derived : le graphe seul")
+    parser.add_argument("--gcn-precision", default="mixed_bfloat16",
+                        choices=("float32", "mixed_bfloat16"),
+                        help="ST-GCN : precision du tronc. bf16 : 2x le debit du "
+                             "TF32 sur la RTX 4060, pas de mise a l echelle de la "
+                             "perte ; attention et tete restent en float32")
+    parser.add_argument("--spatial-aug", default="", metavar="ROT,SCALE,SHEAR",
+                        help="augmentation spatiale par clip : rotation en degres "
+                             "(+-ROT), echelle (1 +- SCALE), cisaillement (+-SHEAR), "
+                             "ex. 10,0.1,0.1 (spatial_transform). Vide : aucune")
+    parser.add_argument("--eval-every", type=int, default=1, metavar="N",
+                        help="n evaluer le fold de test qu une epoch sur N, plus les "
+                             "epochs des instantanes. Le plateau devient la moyenne "
+                             "des epochs evaluees parmi les 30 dernieres. Une "
+                             "graine, sans specialistes ni BatchNorm remesuree")
     parser.add_argument("--pair-specialists", default="", metavar="A/B,C/D",
                         help="apres l affinage de chaque fold, un specialiste par "
                              "paire de signes confondus (build_pair_specialist), "
@@ -2378,6 +2423,10 @@ def main():
     parser.add_argument("--no-z", action="store_true",
                         help="retire la profondeur (155 -> 104 dimensions)")
     parser.add_argument("--label-smoothing", type=float, default=0.0)
+    parser.add_argument("--smoothing-twins", type=float, default=0.0,
+                        help="part du lissage donnee aux jumeaux du signe (variante "
+                             "numerotee, meme entree Signbank), 0 a 1 ; 0 = le "
+                             "lissage habituel (voir TWIN_TARGETS)")
     parser.add_argument("--tta", action="store_true",
                         help="moyenne la prediction avec celle du miroir")
     parser.add_argument("--seeds", type=int, default=1,
@@ -2506,6 +2555,45 @@ def main():
             or (args.epochs - args.lr_cycle_start) // args.lr_cycles < 2):
         parser.error("--lr-schedule cyclic : il faut au moins 2 epochs par cycle "
                      "apres --lr-cycle-start")
+    try:
+        args.gcn_channels = [int(v) for v in str(args.gcn_channels).split(",")]
+        args.gcn_strides = [int(v) for v in str(args.gcn_strides).split(",")]
+    except ValueError:
+        parser.error("--gcn-channels et --gcn-strides : des entiers separes par des virgules")
+    if args.smoothing_twins:
+        if not 0 < args.smoothing_twins <= 1:
+            parser.error("--smoothing-twins : entre 0 et 1")
+        if args.label_smoothing <= 0:
+            parser.error("--smoothing-twins repartit le lissage : il faut --label-smoothing")
+        if args.pretrain_vocab:
+            parser.error("--smoothing-twins : table faite pour le vocabulaire cible, "
+                         "pas avec --pretrain-vocab")
+    args.gcn_inputs = [v.strip() for v in str(args.gcn_inputs).split(",") if v.strip()]
+    if args.cell == "stgcn":
+        if len(args.gcn_channels) != len(args.gcn_strides):
+            parser.error("--gcn-channels et --gcn-strides : un pas par bloc")
+        if any(c % 4 for c in args.gcn_channels):
+            parser.error("--gcn-channels : multiples de 4 (quatre branches temporelles)")
+        if MAX_LEN % int(np.prod(args.gcn_strides)):
+            parser.error(f"--gcn-strides : leur produit doit diviser {MAX_LEN}")
+        if set(args.gcn_inputs) - set(stgcn.INPUT_CHANNELS):
+            parser.error(f"--gcn-inputs : parmi {', '.join(stgcn.INPUT_CHANNELS)}")
+    spatial = None
+    if args.spatial_aug:
+        try:
+            spatial = tuple(float(v) for v in args.spatial_aug.split(","))
+        except ValueError:
+            spatial = ()
+        if len(spatial) != 3 or min(spatial) < 0 or spatial[1] >= 1:
+            parser.error("--spatial-aug : ROT,SCALE,SHEAR, positifs, SCALE < 1")
+        if not args.fast_prep:
+            parser.error("--spatial-aug demande --fast-prep (augment_batch_fast)")
+    if args.eval_every < 1:
+        parser.error("--eval-every : au moins 1")
+    if args.eval_every > 1 and (args.seeds != 1 or args.pair_specialists
+                                or args.bn_recalibration or args.pretrain_probe):
+        parser.error("--eval-every : une graine, sans specialistes, BatchNorm "
+                     "remesuree ni sondes (les autres chemins lisent chaque epoch)")
     fingerprint = pretrain_fingerprint(args, device) if args.pretrain_cache else None
     defaults = {action.dest: action.default for action in parser._actions}
     cached_folds = []
@@ -2572,6 +2660,12 @@ def main():
 
     glosses = sorted({r["gloss"] for r in records})
     index = {g: i for i, g in enumerate(glosses)}
+    if args.smoothing_twins:
+        groups = twin_groups(args.features_dir or FEATURES_DIR, glosses)
+        set_twin_targets(twin_targets(groups, args.label_smoothing, args.smoothing_twins))
+        print(f"lissage vers les jumeaux : {sum(1 for g in groups if g)} gloses sur "
+              f"{len(glosses)} en ont ; {args.smoothing_twins:.0%} du lissage "
+              f"({args.label_smoothing}) leur va")
 
     # Ici, tant que `index` est le dictionnaire des gloses : la boucle de
     # pre-entrainement reutilise ce nom plus bas.
@@ -2721,7 +2815,7 @@ def main():
 
                 def built(i):
                     part = augment_batch_fast(x[parts[i]], np.random.default_rng(seeds[i]),
-                                              layout, args.hand_dropout)
+                                              layout, args.hand_dropout, spatial)
                     if args.velocity:
                         part = add_velocity(part)
                     return to_model(part).astype(np.float32, copy=False)
@@ -2746,7 +2840,7 @@ def main():
 
                 def piece(i):
                     part = augment_batch_fast(x[parts[i]], np.random.default_rng(seeds[i]),
-                                              layout, args.hand_dropout)
+                                              layout, args.hand_dropout, spatial)
                     if args.velocity:
                         part = add_velocity(part)
                     batch[bounds[i]:bounds[i + 1]] = to_model(part)
@@ -2826,6 +2920,19 @@ def main():
     # jamais ete combine avec --rich.
     raw_dim = len(keep_columns) if keep_columns is not None else features.shape[2]
     base_dim = raw_dim * (2 if args.velocity else 1)
+    if args.cell == "stgcn":
+        # Le graphe lit la disposition brute : points du visage (--face) en
+        # plus, confiances de main en queue (--confidence).
+        tcn_options["gcn"] = dict(
+            face_points=layout.face_points, confidence=bool(args.confidence),
+            channels=tuple(args.gcn_channels), strides=tuple(args.gcn_strides),
+            adaptive=args.gcn_adaptive, dropout=args.gcn_dropout,
+            skeleton_inputs=tuple(args.gcn_inputs), precision=args.gcn_precision,
+            derived=args.gcn_derived)
+        print(f"ST-GCN : {stgcn.node_count(layout.face_points)} points, blocs "
+              f"{args.gcn_channels}, pas {args.gcn_strides}, entrees {args.gcn_inputs}, "
+              f"{'graphe appris' if args.gcn_adaptive else 'squelette fixe'}, "
+              f"{args.gcn_precision}" + ("" if args.gcn_derived else ", sans colonnes derivees"))
 
     if args.symmetry:
         base_dim += 2
@@ -3272,8 +3379,14 @@ def main():
                     phases["entrainement"] += time.perf_counter() - phase
                     phases["attente des morceaux"] += getattr(batch_x, "waited", 0.0)
                     phase = time.perf_counter()
-                    probabilities = eval_x.predict(fresh)
-                    if args.tta:
+                    # --eval-every : seules ces epochs servent a la mesure
+                    # (instantanes, derniere, une sur N pour la courbe et le
+                    # plateau) ; les autres n evaluent rien.
+                    number = epoch_index + 1
+                    evaluate = (args.eval_every == 1 or number % args.eval_every == 0
+                                or number in snapshot_list or number == args.epochs)
+                    probabilities = eval_x.predict(fresh) if evaluate else None
+                    if evaluate and args.tta:
                         # L'entrainement traite deja le miroir comme preservant
                         # le label : moyenner avec lui est coherent.
                         probabilities = probabilities + mirror_x.predict(fresh)
@@ -3281,7 +3394,7 @@ def main():
                     curve.append(probabilities)
                     # L affinage ne disait rien avant la fin du fold : sur un
                     # grand vocabulaire, une demi-heure sans voir la courbe.
-                    if (seed_index == 0 and probe is probe_list[-1]
+                    if (seed_index == 0 and probe is probe_list[-1] and evaluate
                             and (len(curve) % 5 == 0 or len(curve) == args.epochs)):
                         # Entrainement "augmente" : les clips de l epoch, tels
                         # que le modele les apprend (augmentation, dropout).
@@ -3337,7 +3450,9 @@ def main():
         for probe in probe_list:
             group = probe_curves[probe]
             if light_curves:
-                tail = [group[0].accuracy[epoch] for epoch in fine_window]
+                # Sans les epochs non evaluees (--eval-every).
+                tail = [a for a in (group[0].accuracy[epoch] for epoch in fine_window)
+                        if a is not None]
             else:
                 tail = []
                 for epoch in range(max(args.epochs - 30, 0), args.epochs):
@@ -3353,7 +3468,7 @@ def main():
 
         # Precision par epoch, ensemble des graines moyenne.
         if light_curves:
-            curve = [round(a, 4) for a in curves[0].accuracy]
+            curve = [None if a is None else round(a, 4) for a in curves[0].accuracy]
         else:
             curve = []
             for epoch in range(args.epochs):
@@ -3367,7 +3482,7 @@ def main():
         # precisement les confusions qu on cherche.
         window = range(max(args.epochs - 30, 0), args.epochs)
         if light_curves:
-            tail_probabilities = curves[0].window_sum / (len(curves) * len(window))
+            tail_probabilities = curves[0].window_sum / (len(curves) * curves[0].window_count)
         else:
             tail_probabilities = sum(sum(c[epoch] for c in curves) for epoch in window)
             tail_probabilities = tail_probabilities / (len(curves) * len(window))
@@ -3379,12 +3494,20 @@ def main():
             snapshot_scores.append(round(float((ensemble.argmax(axis=1) == test_y).mean()), 4))
             print(f"    ensemble de {len(snapshot_list)} instantanes : "
                   f"{snapshot_scores[-1]:.4f}  (modele seul, plateau "
-                  f"{np.mean([curve[e] for e in window]):.4f})", flush=True)
-            ensemble = None
+                  f"{np.mean([curve[e] for e in window if curve[e] is not None]):.4f})",
+                  flush=True)
 
         out_of_fold.append({"labels": [int(y) for y in test_y],
                             **stored_probabilities(tail_probabilities,
                                                   top_k=args.oof_top_k)})
+        if snapshot_list:
+            # Les predictions de l ensemble d instantanes, celui que
+            # train_final livre : sans elles, la matrice de confusion ne
+            # pouvait porter que sur la moyenne des 30 dernieres epochs.
+            out_of_fold[-1].update(stored_probabilities(
+                ensemble / (len(curves) * len(snapshot_list)), "_snapshot_ensemble",
+                args.oof_top_k))
+            ensemble = None
         if recal_curves:
             recal_curve = []
             for epoch in range(args.epochs):
@@ -3484,7 +3607,7 @@ def main():
         # n ecrit qu a la fin perd tout a la moindre interruption, et le fold
         # est l unite de travail naturelle : ce qui est fini est garde.
         partial = results_path_for(args.features_dir).replace(".json", f"{args.tag}.partial.json")
-        tail_so_far = np.array([np.mean(c[-30:]) for c in histories])
+        tail_so_far = np.array([plateau_of(c) for c in histories])
         with open(partial, "w", encoding="utf-8") as handle:
             json.dump({
                 "folds_done": len(histories),
@@ -3500,7 +3623,8 @@ def main():
 
         print(f"  fold {fold_index}/{args.folds}  "
               f"train {len(train_x):>4}  test {len(test_x):>4}  "
-              f"final {final:.4f}   (meilleur vu {max(curve):.4f})", flush=True)
+              f"final {final:.4f}   (meilleur vu {max(a for a in curve if a is not None):.4f})",
+              flush=True)
 
         # Le fold suivant allouait ses tableaux AVANT que ceux-ci ne soient
         # remplaces. A 1000 signes et 120 epochs, les probabilites par epoch
@@ -3515,7 +3639,7 @@ def main():
     scores = np.array(scores)
     # Moyenne de fin de plateau : lire une seule epoch fait dependre le
     # resultat de l'epoch sur laquelle on tombe (ecart de 2 points mesure).
-    tail = np.array([np.mean(c[-30:]) for c in histories])
+    tail = np.array([plateau_of(c) for c in histories])
     print(f"\n{'=' * 60}")
     if seed_curves and len(seed_curves[0]) > 1:
         print("  apport de chaque graine (moyenne sur les folds)")
@@ -3581,6 +3705,7 @@ def main():
                 "depth_proxy": bool(args.depth_proxy),
                 "rich": bool(args.rich),
                 "label_smoothing": args.label_smoothing,
+                "smoothing_twins": args.smoothing_twins,
                 "tta": bool(args.tta),
                 "seeds": args.seeds,
                 "pretrain_vocab": args.pretrain_vocab,
@@ -3603,6 +3728,15 @@ def main():
                 "tcn_kernel": args.tcn_kernel,
                 "tcn_spatial_dropout": args.tcn_spatial_dropout,
                 "tcn_dropout_end": args.tcn_dropout_end,
+                "gcn_channels": args.gcn_channels if args.cell == "stgcn" else None,
+                "gcn_strides": args.gcn_strides if args.cell == "stgcn" else None,
+                "gcn_adaptive": args.gcn_adaptive if args.cell == "stgcn" else None,
+                "gcn_dropout": args.gcn_dropout if args.cell == "stgcn" else None,
+                "gcn_inputs": args.gcn_inputs if args.cell == "stgcn" else None,
+                "gcn_derived": args.gcn_derived if args.cell == "stgcn" else None,
+                "gcn_precision": args.gcn_precision if args.cell == "stgcn" else None,
+                "eval_every": args.eval_every,
+                "spatial_aug": args.spatial_aug or None,
                 "pretrain_batch": args.pretrain_batch or args.batch,
                 "pretrain_scaling": args.pretrain_scaling,
                 "fast_prep": args.fast_prep,

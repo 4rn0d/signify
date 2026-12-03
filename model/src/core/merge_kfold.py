@@ -24,7 +24,7 @@ import numpy as np
 # de ces cles ne mesurent pas la meme chose et ne se fusionnent pas.
 CONFIG_KEYS = (
     "folds", "epochs", "units", "project", "glosses", "cell", "variants",
-    "velocity", "no_z", "depth_proxy", "rich", "label_smoothing", "tta",
+    "velocity", "no_z", "depth_proxy", "rich", "label_smoothing", "smoothing_twins", "tta",
     "seeds", "pretrain_vocab", "pretrain_variants", "gate_pretrain",
     "pretrain_epochs", "shared_pretrain", "vocab", "confidence", "symmetry",
     "handshape", "handshape_full", "face", "gate", "gate_inside", "gate_conflict",
@@ -46,6 +46,10 @@ CONFIG_KEYS = (
     # Un autre taux d affinage est une autre recette.
     "lr_schedule", "lr_floor", "lr_cycles", "lr_cycle_start", "batch", "batch_scaling",
     "head_units", "head_dropout", "phonology_set",
+    # Le ST-GCN reconstruit : un autre graphe, d autres entrees, une autre
+    # precision ne sont pas le meme modele.
+    "gcn_channels", "gcn_strides", "gcn_adaptive", "gcn_dropout", "gcn_inputs",
+    "gcn_derived", "gcn_precision", "eval_every", "spatial_aug",
 )
 
 
