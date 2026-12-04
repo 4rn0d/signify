@@ -6622,6 +6622,7 @@
   </object>
   <object id="9" name="to_kitchen" x="443.348" y="337.263" width="73.2142" height="125.667"/>
   <object id="11" name="garen" gid="19559" x="446.261" y="303.467" width="64" height="64"/>
+  <object id="12" name="cookbook" x="520" y="255" width="48" height="48"/>
  </objectgroup>
  <objectgroup id="8" name="Positions">
   <object id="3" name="entrance_room" x="480" y="552.25">

@@ -37,7 +37,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     expect(find.text('Your profile'), findsOneWidget);
-    expect(find.text('Gragas  ·  Step 2 of 11'), findsOneWidget);
+    expect(find.text('Gragas  ·  Step 2 of 13'), findsOneWidget);
     expect(find.byType(CustomPaint), findsWidgets);
 
     await tester.tap(find.text('Back'));

@@ -20,12 +20,14 @@ class EndlessPracticePage extends StatefulWidget {
     this.letters,
     this.practiceTitle = 'ENDLESS PRACTICE',
     this.walkthroughTargetKey,
+    this.autoStartCamera = false,
     super.key,
   }) : assert(letters == null || letters.length > 0);
 
   final List<String>? letters;
   final String practiceTitle;
   final GlobalKey? walkthroughTargetKey;
+  final bool autoStartCamera;
 
   @override
   State<EndlessPracticePage> createState() => _EndlessPracticePageState();
@@ -174,6 +176,11 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
           _alphabet,
     );
     WidgetsBinding.instance.addObserver(this);
+    if (widget.autoStartCamera) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_toggleCamera());
+      });
+    }
   }
 
   @override

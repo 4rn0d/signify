@@ -17,11 +17,17 @@ class MenuGame extends FlameGame with DragCallbacks {
     required VoidCallback onLeaderboardPressed,
     required VoidCallback onProfilePressed,
     required VoidCallback onGarenPressed,
+    required VoidCallback onCookbookPressed,
   }) {
     menu = Menu(
       onGarenPressed: () {
         if (onWalkthroughDestinationSelected?.call('garen') ?? true) {
           onGarenPressed();
+        }
+      },
+      onCookbookPressed: () {
+        if (onWalkthroughDestinationSelected?.call('cookbook') ?? true) {
+          onCookbookPressed();
         }
       },
       onGragasPressed: () {

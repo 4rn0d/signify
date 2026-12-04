@@ -4,6 +4,7 @@ import 'package:flame/game.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/game/menu_game.dart';
+import 'package:frontend/pages/alphabet_library_page.dart';
 import 'package:frontend/pages/endless_practice_page.dart';
 import 'package:frontend/pages/leaderboard_page.dart';
 import 'package:frontend/pages/profile_page.dart';
@@ -30,6 +31,7 @@ Future<void> main() async {
   final leaderboardWalkthroughKey = GlobalKey();
   final practiceWalkthroughKey = GlobalKey();
   final endlessPracticeWalkthroughKey = GlobalKey();
+  final alphabetWalkthroughKey = GlobalKey();
   runApp(
     SignifyApp(
       navigatorKey: navigatorKey,
@@ -39,6 +41,15 @@ Future<void> main() async {
             MaterialPageRoute<void>(
               builder: (_) => EndlessPracticePage(
                 walkthroughTargetKey: endlessPracticeWalkthroughKey,
+              ),
+            ),
+          );
+        },
+        onCookbookPressed: () {
+          navigatorKey.currentState?.push(
+            MaterialPageRoute<void>(
+              builder: (_) => AlphabetLibraryPage(
+                walkthroughTargetKey: alphabetWalkthroughKey,
               ),
             ),
           );
@@ -96,6 +107,7 @@ Future<void> main() async {
         },
       ),
       endlessPracticeWalkthroughKey: endlessPracticeWalkthroughKey,
+      alphabetWalkthroughKey: alphabetWalkthroughKey,
       profileWalkthroughKey: profileWalkthroughKey,
       questsWalkthroughKey: questsWalkthroughKey,
       leaderboardWalkthroughKey: leaderboardWalkthroughKey,
@@ -115,6 +127,7 @@ class SignifyApp extends StatefulWidget {
     this.leaderboardWalkthroughKey,
     this.practiceWalkthroughKey,
     this.endlessPracticeWalkthroughKey,
+    this.alphabetWalkthroughKey,
   });
 
   final MenuGame? game;
@@ -125,6 +138,7 @@ class SignifyApp extends StatefulWidget {
   final GlobalKey? leaderboardWalkthroughKey;
   final GlobalKey? practiceWalkthroughKey;
   final GlobalKey? endlessPracticeWalkthroughKey;
+  final GlobalKey? alphabetWalkthroughKey;
 
   @override
   State<SignifyApp> createState() => _SignifyAppState();
@@ -142,6 +156,8 @@ class _SignifyAppState extends State<SignifyApp> {
       widget.practiceWalkthroughKey ?? GlobalKey();
   late final _endlessPracticeWalkthroughKey =
       widget.endlessPracticeWalkthroughKey ?? GlobalKey();
+  late final _alphabetWalkthroughKey =
+      widget.alphabetWalkthroughKey ?? GlobalKey();
   final _walkthroughActive = ValueNotifier(false);
   int? _walkthroughStep;
   String? _walkthroughUid;
@@ -233,12 +249,18 @@ class _SignifyAppState extends State<SignifyApp> {
     3 => _questsWalkthroughKey,
     5 => _leaderboardWalkthroughKey,
     7 => _practiceWalkthroughKey,
-    10 => _endlessPracticeWalkthroughKey,
+    10 => _alphabetWalkthroughKey,
+    12 => _endlessPracticeWalkthroughKey,
     _ => null,
   };
 
   bool _isWalkthroughPage(int? step) =>
-      step == 1 || step == 3 || step == 5 || step == 7 || step == 10;
+      step == 1 ||
+      step == 3 ||
+      step == 5 ||
+      step == 7 ||
+      step == 10 ||
+      step == 12;
 
   String? _walkthroughMapTarget(int step) => switch (step) {
     0 || 1 => 'profile',
@@ -246,7 +268,8 @@ class _SignifyAppState extends State<SignifyApp> {
     4 || 5 => 'leaderboard',
     6 || 7 => 'gragas',
     8 => 'kitchen',
-    9 => 'garen',
+    9 => 'cookbook',
+    11 => 'garen',
     _ => null,
   };
 
@@ -301,8 +324,12 @@ class _SignifyAppState extends State<SignifyApp> {
   void _advanceWalkthrough() {
     final step = _walkthroughStep;
     if (step == null) return;
-    if (step == 10) {
+    if (step == 12) {
       unawaited(_finishWalkthrough());
+      return;
+    }
+    if (step == 10) {
+      _returnToTavern(11);
       return;
     }
     if (step.isOdd && step < 8) _returnToTavern(step + 1);
@@ -318,6 +345,7 @@ class _SignifyAppState extends State<SignifyApp> {
     final game = widget.game;
     if (game == null) return;
     if (step == 0 || step == 8) game.showWalkthroughRoom(kitchen: false);
+    if (step == 11) game.showWalkthroughRoom(kitchen: true);
     game.setWalkthroughTarget(_walkthroughMapTarget(step));
   }
 
@@ -330,7 +358,8 @@ class _SignifyAppState extends State<SignifyApp> {
       (4, 'leaderboard') => 5,
       (6, 'gragas') => 7,
       (8, 'kitchen') => 9,
-      (9, 'garen') => 10,
+      (9, 'cookbook') => 10,
+      (11, 'garen') => 12,
       _ => null,
     };
     if (nextStep == null) return false;
