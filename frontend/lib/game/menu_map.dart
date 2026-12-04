@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flame/flame.dart';
 import 'package:flame/components.dart';
 import 'package:flame_tiled/flame_tiled.dart';
+import 'package:frontend/game/cookbook_map_button.dart';
 import 'package:frontend/game/garen_map_button.dart';
 import 'package:frontend/game/gragas_map_button.dart';
 import 'package:frontend/game/map_action_hotspot.dart';
@@ -32,10 +33,12 @@ class Menu extends World {
     required this.onProfilePressed,
     required this.onToKitchenPressed,
     required this.onGarenPressed,
+    required this.onCookbookPressed,
     required this.onRoomPositionsLoaded,
   });
 
   final void Function() onGarenPressed;
+  final void Function() onCookbookPressed;
   final void Function() onGragasPressed;
   final void Function() onQuestsPressed;
   final void Function() onLeaderboardPressed;
@@ -51,6 +54,7 @@ class Menu extends World {
   MapActionHotspot? leaderboardHotspot;
   GragasMapButton? gragasButton;
   GarenMapButton? garenButton;
+  CookbookMapButton? cookbookButton;
   String? _walkthroughTarget;
 
   void setWalkthroughTarget(String? target) {
@@ -61,6 +65,7 @@ class Menu extends World {
     gragasButton?.walkthroughHighlighted = target == 'gragas';
     kitchenDoor?.walkthroughHighlighted = target == 'kitchen';
     garenButton?.walkthroughHighlighted = target == 'garen';
+    cookbookButton?.walkthroughHighlighted = target == 'cookbook';
   }
 
   @override
@@ -174,6 +179,18 @@ class Menu extends World {
         size: Vector2(garenObject.width, garenObject.height),
         label: 'Endless practice',
         onPressed: onGarenPressed,
+      ),
+    );
+
+    final cookbookObject = buttonLayer.objects.singleWhere(
+      (object) => object.name == 'cookbook',
+    );
+    add(
+      cookbookButton = CookbookMapButton(
+        position: Vector2(cookbookObject.x, cookbookObject.y)..round(),
+        size: Vector2(cookbookObject.width, cookbookObject.height),
+        label: 'Alphabet cookbook',
+        onPressed: onCookbookPressed,
       ),
     );
 

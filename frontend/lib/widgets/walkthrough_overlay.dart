@@ -78,13 +78,23 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
       nextLabel: null,
     ),
     (
+      title: 'Your alphabet cookbook',
+      description: 'Tap the highlighted cookbook to browse all 26 ASL letters and revisit their signs.',
+      nextLabel: null,
+    ),
+    (
+      title: 'The alphabet library',
+      description: 'Each card shows a letter and its sign. Choose any letter whenever you want to practice it.',
+      nextLabel: 'Back to tavern',
+    ),
+    (
       title: 'Endless practice with Garen',
       description: 'Tap Garen to practice letters one by one.',
       nextLabel: null,
     ),
     (
       title: 'Endless practice',
-      description: 'Practice the alphabet at your own pace. This mode currently covers letters; word practice will come later.',
+      description: 'Practice the alphabet at your own pace. The sign stays visible while you try it with your camera.',
       nextLabel: 'Finish tour',
     ),
   ];
@@ -123,7 +133,7 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
             ),
           ),
         Align(
-          alignment: widget.step == 7 || widget.step == 10
+          alignment: widget.step == 7 || widget.step == 10 || widget.step == 12
               ? Alignment.topCenter
               : Alignment.bottomCenter,
           child: SafeArea(
