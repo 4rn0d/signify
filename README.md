@@ -34,7 +34,7 @@ et n’est pas encore intégrée aux parcours Flutter.
 - `model/` — modèles et code Python pour l’entraînement, l’évaluation et la
   reconnaissance.
 - [`model/README.md`](https://github.com/4rn0d/signify/blob/main/model/README.md) — documentation détaillée du projet de modèles.
-- `backend/README.md` — instructions détaillées pour configurer le serveur.
+- [`backend/README.md`](https://github.com/4rn0d/signify/blob/main/backend/README.md) — instructions détaillées pour configurer le serveur.
 
 ## Prérequis
 
