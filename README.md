@@ -33,7 +33,7 @@ et n’est pas encore intégrée aux parcours Flutter.
 - `backend/` — serveur local de reconnaissance des lettres et des mots.
 - `model/` — modèles et code Python pour l’entraînement, l’évaluation et la
   reconnaissance.
-- `model/README.md` — documentation détaillée du projet de modèles.
+- [`model/README.md`](https://github.com/4rn0d/signify/blob/main/model/README.md) — documentation détaillée du projet de modèles.
 - `backend/README.md` — instructions détaillées pour configurer le serveur.
 
 ## Prérequis
