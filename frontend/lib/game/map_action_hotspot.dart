@@ -55,6 +55,7 @@ class MapActionHotspot extends PositionComponent
 
   final void Function() onPressed;
   String label;
+  bool walkthroughHighlighted = false;
   final Path _polygonPath;
   bool _hovered = false;
 
@@ -77,7 +78,7 @@ class MapActionHotspot extends PositionComponent
 
   @override
   void render(Canvas canvas) {
-    if (!_hovered) return;
+    if (!_hovered && !walkthroughHighlighted) return;
 
     renderTavernHoverGlow(
       canvas,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flame/game.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -10,17 +12,24 @@ import 'package:frontend/pages/practice/focused_practice_loader_page.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/user_profile_service.dart';
 import 'package:frontend/theme/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_gate.dart';
 import 'firebase_options.dart';
 import 'pages/home_page.dart';
 import 'widgets/map_hud.dart';
 import 'widgets/sound_settings_dialog.dart';
+import 'widgets/walkthrough_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   final navigatorKey = GlobalKey<NavigatorState>();
+  final profileWalkthroughKey = GlobalKey();
+  final questsWalkthroughKey = GlobalKey();
+  final leaderboardWalkthroughKey = GlobalKey();
+  final practiceWalkthroughKey = GlobalKey();
+  final endlessPracticeWalkthroughKey = GlobalKey();
   runApp(
     SignifyApp(
       navigatorKey: navigatorKey,
@@ -28,28 +37,35 @@ Future<void> main() async {
         onGarenPressed: () {
           navigatorKey.currentState?.push(
             MaterialPageRoute<void>(
-              builder: (_) => const EndlessPracticePage(),
+              builder: (_) => EndlessPracticePage(
+                walkthroughTargetKey: endlessPracticeWalkthroughKey,
+              ),
             ),
           );
         },
         onGragasPressed: () {
           navigatorKey.currentState?.push(
             MaterialPageRoute<void>(
-              builder: (_) => const FocusedPracticeLoaderPage(),
+              builder: (_) => FocusedPracticeLoaderPage(
+                walkthroughTargetKey: practiceWalkthroughKey,
+              ),
             ),
           );
         },
         onQuestsPressed: () {
           navigatorKey.currentState?.push(
             MaterialPageRoute<void>(
-              builder: (_) => const QuestsPage(),
+              builder: (_) =>
+                  QuestsPage(walkthroughTargetKey: questsWalkthroughKey),
             ),
           );
         },
         onLeaderboardPressed: () {
           navigatorKey.currentState?.push(
             MaterialPageRoute<void>(
-              builder: (_) => const LeaderboardPage(),
+              builder: (_) => LeaderboardPage(
+                walkthroughTargetKey: leaderboardWalkthroughKey,
+              ),
             ),
           );
         },
@@ -73,11 +89,17 @@ Future<void> main() async {
               builder: (_) => ProfilePage(
                 email: user.email,
                 profile: profile,
+                walkthroughTargetKey: profileWalkthroughKey,
               ),
             ),
           );
         },
       ),
+      endlessPracticeWalkthroughKey: endlessPracticeWalkthroughKey,
+      profileWalkthroughKey: profileWalkthroughKey,
+      questsWalkthroughKey: questsWalkthroughKey,
+      leaderboardWalkthroughKey: leaderboardWalkthroughKey,
+      practiceWalkthroughKey: practiceWalkthroughKey,
     ),
   );
 }
@@ -88,11 +110,21 @@ class SignifyApp extends StatefulWidget {
     this.game,
     this.navigatorKey,
     this.authStatus,
+    this.profileWalkthroughKey,
+    this.questsWalkthroughKey,
+    this.leaderboardWalkthroughKey,
+    this.practiceWalkthroughKey,
+    this.endlessPracticeWalkthroughKey,
   });
 
   final MenuGame? game;
   final GlobalKey<NavigatorState>? navigatorKey;
   final Stream<bool>? authStatus;
+  final GlobalKey? profileWalkthroughKey;
+  final GlobalKey? questsWalkthroughKey;
+  final GlobalKey? leaderboardWalkthroughKey;
+  final GlobalKey? practiceWalkthroughKey;
+  final GlobalKey? endlessPracticeWalkthroughKey;
 
   @override
   State<SignifyApp> createState() => _SignifyAppState();
@@ -101,6 +133,43 @@ class SignifyApp extends StatefulWidget {
 class _SignifyAppState extends State<SignifyApp> {
   late final GlobalKey<NavigatorState> _navigatorKey =
       widget.navigatorKey ?? GlobalKey<NavigatorState>();
+  late final _profileWalkthroughKey =
+      widget.profileWalkthroughKey ?? GlobalKey();
+  late final _questsWalkthroughKey = widget.questsWalkthroughKey ?? GlobalKey();
+  late final _leaderboardWalkthroughKey =
+      widget.leaderboardWalkthroughKey ?? GlobalKey();
+  late final _practiceWalkthroughKey =
+      widget.practiceWalkthroughKey ?? GlobalKey();
+  late final _endlessPracticeWalkthroughKey =
+      widget.endlessPracticeWalkthroughKey ?? GlobalKey();
+  final _walkthroughActive = ValueNotifier(false);
+  int? _walkthroughStep;
+  String? _walkthroughUid;
+  bool _checkingWalkthrough = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.game?.onWalkthroughDestinationSelected =
+        _onWalkthroughDestinationSelected;
+  }
+
+  @override
+  void didUpdateWidget(covariant SignifyApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.game != widget.game) {
+      oldWidget.game?.onWalkthroughDestinationSelected = null;
+      widget.game?.onWalkthroughDestinationSelected =
+          _onWalkthroughDestinationSelected;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.game?.onWalkthroughDestinationSelected = null;
+    _walkthroughActive.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -120,8 +189,23 @@ class _SignifyAppState extends State<SignifyApp> {
       ),
       builder: (context, child) => Stack(
         children: [
-          ?child,
-          GlobalSettingsButton(navigatorKey: _navigatorKey),
+          if (child != null)
+            AbsorbPointer(
+              absorbing:
+                  _checkingWalkthrough || _isWalkthroughPage(_walkthroughStep),
+              child: child,
+            ),
+          AbsorbPointer(
+            absorbing: _isWalkthroughPage(_walkthroughStep),
+            child: GlobalSettingsButton(navigatorKey: _navigatorKey),
+          ),
+          if (_walkthroughStep case final step?)
+            WalkthroughOverlay(
+              step: step,
+              targetKey: _walkthroughTargetKey(step),
+              onNext: _advanceWalkthrough,
+              onSkip: () => unawaited(_finishWalkthrough()),
+            ),
         ],
       ),
       home: AuthGate(
@@ -130,12 +214,167 @@ class _SignifyAppState extends State<SignifyApp> {
             : GameWidget<MenuGame>(
                 game: game,
                 overlayBuilderMap: {
-                  'MapHud': (context, _) => const MapHud(),
+                  'MapHud': (context, _) => MapHud(
+                    walkthroughActive: _walkthroughActive,
+                    onReplayWalkthrough: _replayWalkthrough,
+                  ),
                 },
                 initialActiveOverlays: const ['MapHud'],
               ),
         authStatus: authStatus,
+        onAuthenticated: _startWalkthrough,
+        onUnauthenticated: _stopWalkthrough,
       ),
+    );
+  }
+
+  GlobalKey? _walkthroughTargetKey(int step) => switch (step) {
+    1 => _profileWalkthroughKey,
+    3 => _questsWalkthroughKey,
+    5 => _leaderboardWalkthroughKey,
+    7 => _practiceWalkthroughKey,
+    10 => _endlessPracticeWalkthroughKey,
+    _ => null,
+  };
+
+  bool _isWalkthroughPage(int? step) =>
+      step == 1 || step == 3 || step == 5 || step == 7 || step == 10;
+
+  String? _walkthroughMapTarget(int step) => switch (step) {
+    0 || 1 => 'profile',
+    2 || 3 => 'quests',
+    4 || 5 => 'leaderboard',
+    6 || 7 => 'gragas',
+    8 => 'kitchen',
+    9 => 'garen',
+    _ => null,
+  };
+
+  Future<void> _startWalkthrough() async {
+    if (_checkingWalkthrough ||
+        _walkthroughStep != null ||
+        widget.game == null) {
+      return;
+    }
+    final user = AuthService().currentUser;
+    if (user == null) return;
+
+    setState(() => _checkingWalkthrough = true);
+    _walkthroughActive.value = true;
+    _walkthroughUid = user.uid;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.getBool(_walkthroughPreferenceKey(user.uid)) == true) {
+        _walkthroughUid = null;
+        _walkthroughActive.value = false;
+        return;
+      }
+    } catch (error) {
+      _showWalkthroughStorageError(error);
+    } finally {
+      if (mounted) setState(() => _checkingWalkthrough = false);
+    }
+
+    if (!mounted || AuthService().currentUser?.uid != user.uid) {
+      _walkthroughUid = null;
+      _walkthroughActive.value = false;
+      return;
+    }
+    _beginWalkthrough(user.uid);
+  }
+
+  void _beginWalkthrough(String uid) {
+    _walkthroughUid = uid;
+    _walkthroughActive.value = true;
+    setState(() => _walkthroughStep = 0);
+    _showWalkthroughStep(0);
+  }
+
+  void _replayWalkthrough() {
+    if (_walkthroughStep != null || _checkingWalkthrough) return;
+    final user = AuthService().currentUser;
+    if (user != null) _beginWalkthrough(user.uid);
+  }
+
+  String _walkthroughPreferenceKey(String uid) => 'walkthrough_completed_$uid';
+
+  void _advanceWalkthrough() {
+    final step = _walkthroughStep;
+    if (step == null) return;
+    if (step == 10) {
+      unawaited(_finishWalkthrough());
+      return;
+    }
+    if (step.isOdd && step < 8) _returnToTavern(step + 1);
+  }
+
+  void _returnToTavern(int nextStep) {
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    setState(() => _walkthroughStep = nextStep);
+    _showWalkthroughStep(nextStep);
+  }
+
+  void _showWalkthroughStep(int step) {
+    final game = widget.game;
+    if (game == null) return;
+    if (step == 0 || step == 8) game.showWalkthroughRoom(kitchen: false);
+    game.setWalkthroughTarget(_walkthroughMapTarget(step));
+  }
+
+  bool _onWalkthroughDestinationSelected(String destination) {
+    final step = _walkthroughStep;
+    if (step == null) return true;
+    final nextStep = switch ((step, destination)) {
+      (0, 'profile') => 1,
+      (2, 'quests') => 3,
+      (4, 'leaderboard') => 5,
+      (6, 'gragas') => 7,
+      (8, 'kitchen') => 9,
+      (9, 'garen') => 10,
+      _ => null,
+    };
+    if (nextStep == null) return false;
+    setState(() => _walkthroughStep = nextStep);
+    widget.game?.setWalkthroughTarget(_walkthroughMapTarget(nextStep));
+    return true;
+  }
+
+  Future<void> _finishWalkthrough() async {
+    final uid = _walkthroughUid;
+    setState(() => _walkthroughStep = null);
+    _walkthroughActive.value = false;
+    widget.game?.setWalkthroughTarget(null);
+
+    if (uid != null) {
+      try {
+        final preferences = await SharedPreferences.getInstance();
+        final saved = await preferences.setBool(
+          _walkthroughPreferenceKey(uid),
+          true,
+        );
+        if (!saved) _showWalkthroughStorageError('Could not save completion.');
+      } catch (error) {
+        _showWalkthroughStorageError(error);
+      }
+    }
+
+    _walkthroughUid = null;
+  }
+
+  void _stopWalkthrough() {
+    if (_walkthroughStep != null) {
+      setState(() => _walkthroughStep = null);
+    }
+    _walkthroughActive.value = false;
+    widget.game?.setWalkthroughTarget(null);
+    _walkthroughUid = null;
+  }
+
+  void _showWalkthroughStorageError(Object error) {
+    final context = _navigatorKey.currentContext;
+    if (context == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not save walkthrough progress: $error')),
     );
   }
 }

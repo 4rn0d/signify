@@ -18,11 +18,13 @@ class EndlessPracticePage extends StatefulWidget {
   const EndlessPracticePage({
     this.letters,
     this.practiceTitle = 'ENDLESS PRACTICE',
+    this.walkthroughTargetKey,
     super.key,
   }) : assert(letters == null || letters.length > 0);
 
   final List<String>? letters;
   final String practiceTitle;
+  final GlobalKey? walkthroughTargetKey;
 
   @override
   State<EndlessPracticePage> createState() => _EndlessPracticePageState();
@@ -392,6 +394,7 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
                       ),
                       SizedBox(height: compact ? 8 : 12),
                       _PracticePrompt(
+                        key: widget.walkthroughTargetKey,
                         foregroundColor: colors.primary,
                         textColor: colors.onSurface,
                         secondaryTextColor: colors.onSurfaceVariant,
@@ -515,6 +518,7 @@ class _CharacterPanel extends StatelessWidget {
 
 class _PracticePrompt extends StatelessWidget {
   const _PracticePrompt({
+    super.key,
     required this.foregroundColor,
     required this.textColor,
     required this.secondaryTextColor,

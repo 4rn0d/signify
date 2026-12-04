@@ -23,6 +23,7 @@ class PracticeQuestionPage extends StatelessWidget {
     this.confirmLabel = 'Check answer',
     required this.continueLabel,
     required this.onContinue,
+    this.walkthroughTargetKey,
     super.key,
   });
 
@@ -47,6 +48,7 @@ class PracticeQuestionPage extends StatelessWidget {
   final String confirmLabel;
   final String continueLabel;
   final VoidCallback onContinue;
+  final GlobalKey? walkthroughTargetKey;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +72,12 @@ class PracticeQuestionPage extends StatelessWidget {
                     score: score,
                   ),
                   const SizedBox(height: 20),
-                  Expanded(child: questionContent),
+                  Expanded(
+                    child: KeyedSubtree(
+                      key: walkthroughTargetKey,
+                      child: questionContent,
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   _PracticeConfirmation(
                     answered: answered,

@@ -12,12 +12,14 @@ class QuestsPage extends StatefulWidget {
     this.questService,
     this.soundSettings,
     this.userId,
+    this.walkthroughTargetKey,
     super.key,
   });
 
   final QuestRepository? questService;
   final SoundSettingsController? soundSettings;
   final String? userId;
+  final GlobalKey? walkthroughTargetKey;
 
   @override
   State<QuestsPage> createState() => _QuestsPageState();
@@ -154,10 +156,17 @@ class _QuestsPageState extends State<QuestsPage> with WidgetsBindingObserver {
                                 subtitle:
                                     'A fresh set of challenges every day.',
                               ),
-                              for (final quest in board.dailyQuests)
+                              for (var index = 0;
+                                  index < board.dailyQuests.length;
+                                  index++)
                                 _QuestCard(
-                                  quest: quest,
-                                  claiming: _claimingId == quest.claimId,
+                                  key: index == 0
+                                      ? widget.walkthroughTargetKey
+                                      : null,
+                                  quest: board.dailyQuests[index],
+                                  claiming:
+                                      _claimingId ==
+                                      board.dailyQuests[index].claimId,
                                   onClaim: _claim,
                                   settings: _soundSettings,
                                 ),
@@ -236,6 +245,7 @@ class _SectionHeading extends StatelessWidget {
 
 class _QuestCard extends StatelessWidget {
   const _QuestCard({
+    super.key,
     required this.quest,
     required this.claiming,
     required this.onClaim,

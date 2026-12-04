@@ -26,6 +26,7 @@ class FocusedPracticePage extends StatefulWidget {
     this.soundSettings,
     this.random,
     this.mascotBuilder,
+    this.walkthroughTargetKey,
     super.key,
   }) : assert(letters.length > 0);
 
@@ -40,6 +41,7 @@ class FocusedPracticePage extends StatefulWidget {
   /// Builds the mascot shown beside the camera. Defaults to [GragasAvatar];
   /// tests swap it out because the Flame game loop never settles.
   final Widget Function(GragasAnimation animation, int trigger)? mascotBuilder;
+  final GlobalKey? walkthroughTargetKey;
 
   @override
   State<FocusedPracticePage> createState() => _FocusedPracticePageState();
@@ -536,6 +538,7 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
         questionCount: _questionCount,
         score: _score,
         questionContent: _currentExercise,
+        walkthroughTargetKey: widget.walkthroughTargetKey,
         answered: _isCorrect != null,
         isCorrect: _isCorrect ?? false,
         feedback: _feedback ?? '',

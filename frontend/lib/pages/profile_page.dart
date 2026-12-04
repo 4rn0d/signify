@@ -18,12 +18,14 @@ class ProfilePage extends StatefulWidget {
     required this.profile,
     this.statsService,
     this.profileService,
+    this.walkthroughTargetKey,
   });
 
   final String? email;
   final Future<UserProfile> profile;
   final ProfileStatsService? statsService;
   final UserProfileService? profileService;
+  final GlobalKey? walkthroughTargetKey;
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -186,6 +188,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       final wide = constraints.maxWidth >= 800;
 
                       final header = _HeaderCard(
+                        key: widget.walkthroughTargetKey,
                         name: data.profile.displayName,
                         email: widget.email,
                         level: level,
@@ -252,6 +255,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
 class _HeaderCard extends StatelessWidget {
   const _HeaderCard({
+    super.key,
     required this.name,
     required this.email,
     required this.level,

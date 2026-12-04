@@ -8,10 +8,14 @@ class AuthGate extends StatefulWidget {
     super.key,
     required this.menu,
     this.authStatus,
+    this.onAuthenticated,
+    this.onUnauthenticated,
   });
 
   final Widget menu;
   final Stream<bool>? authStatus;
+  final VoidCallback? onAuthenticated;
+  final VoidCallback? onUnauthenticated;
 
   @override
   State<AuthGate> createState() => _AuthGateState();
@@ -19,6 +23,7 @@ class AuthGate extends StatefulWidget {
 
 class _AuthGateState extends State<AuthGate> {
   late final Stream<bool> _authStatus;
+  bool _wasAuthenticated = false;
 
   @override
   void initState() {
@@ -37,7 +42,21 @@ class _AuthGateState extends State<AuthGate> {
             body: Center(child: CircularProgressIndicator()),
           );
         }
-        if (snapshot.data == true) return widget.menu;
+        if (snapshot.data == true) {
+          if (!_wasAuthenticated) {
+            _wasAuthenticated = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) widget.onAuthenticated?.call();
+            });
+          }
+          return widget.menu;
+        }
+        if (_wasAuthenticated) {
+          _wasAuthenticated = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) widget.onUnauthenticated?.call();
+          });
+        }
         return const LoginPage();
       },
     );
