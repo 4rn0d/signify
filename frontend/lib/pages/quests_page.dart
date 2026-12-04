@@ -23,7 +23,7 @@ class QuestsPage extends StatefulWidget {
   State<QuestsPage> createState() => _QuestsPageState();
 }
 
-class _QuestsPageState extends State<QuestsPage> {
+class _QuestsPageState extends State<QuestsPage> with WidgetsBindingObserver {
   late final String? _uid;
   late final QuestRepository _quests;
   late final SoundSettingsController _soundSettings;
@@ -35,6 +35,7 @@ class _QuestsPageState extends State<QuestsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _uid = widget.userId ?? AuthService().currentUser?.uid;
     _quests = widget.questService ?? QuestService();
     _soundSettings = widget.soundSettings ?? AudioSettingsService.instance;
@@ -45,8 +46,14 @@ class _QuestsPageState extends State<QuestsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _dailyRefreshTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_reload());
   }
 
   void _scheduleDailyRefresh() {
