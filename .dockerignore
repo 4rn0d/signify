@@ -1,0 +1,15 @@
+# Only backend/ and model/ (code + letter model) go into the sign server image.
+*
+!backend/
+!model/requirements.txt
+!model/src/
+!model/models/
+
+# Never bake in the word weights (ASL Citizen licence: no redistribution):
+# they are mounted at /weights at run time.
+model/models/**/*.keras
+!model/models/alphabet/sign_model_fusion.keras
+model/models/**/archive/
+model/models/wlasl/
+**/__pycache__/
+**/.venv/

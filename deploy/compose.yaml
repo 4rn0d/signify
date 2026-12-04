@@ -1,0 +1,30 @@
+# Signify sign server on Odin (Komodo stack: /etc/komodo/stacks/signify).
+#
+# Private, LAN / NetBird only: the word model's ASL Citizen licence is
+# research and non-commercial, so this must NOT get a public route
+# (no netbird-traefik / 4rn0d.com hostname).
+#
+# Word weights: put the 5 aslc_gru_rtmpose_s0_k*.keras files from
+# aslc_word_model.zip in /etc/komodo/stacks/signify/weights (never in git).
+services:
+  signify-server:
+    build:
+      # Built on Odin straight from GitHub: the image holds code and the
+      # letter model only (see .dockerignore).
+      context: https://github.com/4rn0d/signify.git#main
+      dockerfile: backend/Dockerfile
+    image: signify-server:local
+    container_name: signify-server
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./weights:/weights:ro
+      - ./cache:/root/.cache
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
