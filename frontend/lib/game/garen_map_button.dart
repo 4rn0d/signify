@@ -26,6 +26,7 @@ class GarenMapButton extends SpriteComponent
   final String label;
   final VoidCallback onPressed;
   bool _hovered = false;
+  bool walkthroughHighlighted = false;
 
   @override
   Future<void> onLoad() async {
@@ -48,7 +49,7 @@ class GarenMapButton extends SpriteComponent
 
   @override
   void render(Canvas canvas) {
-    if (_hovered) {
+    if (_hovered || walkthroughHighlighted) {
       final path = Path()
         ..addRRect(
           RRect.fromRectAndRadius(size.toRect(), const Radius.circular(8)),

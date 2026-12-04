@@ -27,6 +27,7 @@ class GragasMapButton extends SpriteAnimationGroupComponent<GragasAnimation>
   final String label;
   final VoidCallback onPressed;
   bool _hovered = false;
+  bool walkthroughHighlighted = false;
 
   @override
   Future<void> onLoad() async {
@@ -50,7 +51,7 @@ class GragasMapButton extends SpriteAnimationGroupComponent<GragasAnimation>
 
   @override
   void render(Canvas canvas) {
-    if (_hovered) {
+    if (_hovered || walkthroughHighlighted) {
       final path = Path()
         ..addRRect(
           RRect.fromRectAndRadius(

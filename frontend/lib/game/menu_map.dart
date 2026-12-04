@@ -46,6 +46,22 @@ class Menu extends World {
   /// The door between the lobby and the kitchen; its label flips with the
   /// room the camera is in.
   MapActionHotspot? kitchenDoor;
+  MapActionHotspot? profileHotspot;
+  MapActionHotspot? questsHotspot;
+  MapActionHotspot? leaderboardHotspot;
+  GragasMapButton? gragasButton;
+  GarenMapButton? garenButton;
+  String? _walkthroughTarget;
+
+  void setWalkthroughTarget(String? target) {
+    _walkthroughTarget = target;
+    profileHotspot?.walkthroughHighlighted = target == 'profile';
+    questsHotspot?.walkthroughHighlighted = target == 'quests';
+    leaderboardHotspot?.walkthroughHighlighted = target == 'leaderboard';
+    gragasButton?.walkthroughHighlighted = target == 'gragas';
+    kitchenDoor?.walkthroughHighlighted = target == 'kitchen';
+    garenButton?.walkthroughHighlighted = target == 'garen';
+  }
 
   @override
   Future<void> onLoad() async {
@@ -78,7 +94,7 @@ class Menu extends World {
       (object) => object.name == 'gragas_button',
     );
     add(
-      GragasMapButton(
+      gragasButton = GragasMapButton(
         position: Vector2(gragasObject.x, gragasObject.y)..round(),
         label: 'Practice',
         onPressed: onGragasPressed,
@@ -89,7 +105,7 @@ class Menu extends World {
       (object) => object.name == 'quests',
     );
     add(
-      MapActionHotspot.fromPolygon(
+      questsHotspot = MapActionHotspot.fromPolygon(
         objectPosition: Vector2(questsObject.x, questsObject.y),
         polygonPoints: [
           for (final point in questsObject.polygon)
@@ -104,7 +120,7 @@ class Menu extends World {
       (object) => object.name == 'leader_board',
     );
     add(
-      MapActionHotspot.fromPolygon(
+      leaderboardHotspot = MapActionHotspot.fromPolygon(
         objectPosition: Vector2(leaderboardObject.x, leaderboardObject.y),
         polygonPoints: [
           for (final point in leaderboardObject.polygon)
@@ -119,7 +135,7 @@ class Menu extends World {
       (object) => object.name == 'profile',
     );
     add(
-      MapActionHotspot.fromPolygon(
+      profileHotspot = MapActionHotspot.fromPolygon(
         objectPosition: Vector2(profileObject.x, profileObject.y),
         polygonPoints: [
           for (final point in profileObject.polygon)
@@ -152,7 +168,7 @@ class Menu extends World {
       (object) => object.name == 'garen',
     );
     add(
-      GarenMapButton(
+      garenButton = GarenMapButton(
         position: Vector2(garenObject.x, garenObject.y - garenObject.height)
           ..round(),
         size: Vector2(garenObject.width, garenObject.height),
@@ -161,6 +177,7 @@ class Menu extends World {
       ),
     );
 
+    setWalkthroughTarget(_walkthroughTarget);
     await super.onLoad();
   }
 

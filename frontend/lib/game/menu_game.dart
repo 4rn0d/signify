@@ -19,12 +19,36 @@ class MenuGame extends FlameGame with DragCallbacks {
     required VoidCallback onGarenPressed,
   }) {
     menu = Menu(
-      onGarenPressed: onGarenPressed,
-      onGragasPressed: onGragasPressed,
-      onQuestsPressed: onQuestsPressed,
-      onLeaderboardPressed: onLeaderboardPressed,
-      onProfilePressed: onProfilePressed,
-      onToKitchenPressed: _toggleKitchen,
+      onGarenPressed: () {
+        if (onWalkthroughDestinationSelected?.call('garen') ?? true) {
+          onGarenPressed();
+        }
+      },
+      onGragasPressed: () {
+        if (onWalkthroughDestinationSelected?.call('gragas') ?? true) {
+          onGragasPressed();
+        }
+      },
+      onQuestsPressed: () {
+        if (onWalkthroughDestinationSelected?.call('quests') ?? true) {
+          onQuestsPressed();
+        }
+      },
+      onLeaderboardPressed: () {
+        if (onWalkthroughDestinationSelected?.call('leaderboard') ?? true) {
+          onLeaderboardPressed();
+        }
+      },
+      onProfilePressed: () {
+        if (onWalkthroughDestinationSelected?.call('profile') ?? true) {
+          onProfilePressed();
+        }
+      },
+      onToKitchenPressed: () {
+        if (onWalkthroughDestinationSelected?.call('kitchen') ?? true) {
+          _toggleKitchen();
+        }
+      },
       onRoomPositionsLoaded: _setRoomPositions,
     );
   }
@@ -40,8 +64,10 @@ class MenuGame extends FlameGame with DragCallbacks {
   late final CameraComponent cam;
   bool _cameraInitialized = false;
   late final Menu menu;
+  bool Function(String destination)? onWalkthroughDestinationSelected;
   Map<String, Vector2> _roomPositions = {};
   String _currentRoom = _lobbyRoom;
+  String _walkthroughRoom = _lobbyRoom;
   Vector2? _dragStartPosition;
   bool _swipeHandled = false;
   Vector2? _transitionStart;
@@ -135,17 +161,37 @@ class MenuGame extends FlameGame with DragCallbacks {
       throw StateError('The Positions layer must define $_kitchenRoom.');
     }
     _roomPositions = positions;
+    _currentRoom = _walkthroughRoom;
     cam.viewfinder.position = _pixelAlignedPosition(
       positions[_currentRoom]!,
       size,
     );
   }
 
+  void setWalkthroughTarget(String? target) {
+    menu.setWalkthroughTarget(target);
+  }
+
+  void showWalkthroughRoom({required bool kitchen}) {
+    final room = kitchen ? _kitchenRoom : _lobbyRoom;
+    _walkthroughRoom = room;
+    _currentRoom = room;
+    _transitionStart = null;
+    _transitionEnd = null;
+    _transitionElapsed = 0;
+    final position = _roomPositions[room];
+    if (position != null) {
+      cam.viewfinder.position = _pixelAlignedPosition(position, size);
+    }
+    menu.kitchenDoor?.label = kitchen ? 'Lobby' : 'Kitchen';
+  }
+
   /// The kitchen door goes lobby -> kitchen, and kitchen -> back to the lobby.
   void _toggleKitchen() {
     if (_transitionStart != null) return;
     final inKitchen = _currentRoom == _kitchenRoom;
-    _moveToRoom(inKitchen ? _lobbyRoom : _kitchenRoom);
+    _walkthroughRoom = inKitchen ? _lobbyRoom : _kitchenRoom;
+    _moveToRoom(_walkthroughRoom);
     menu.kitchenDoor?.label = inKitchen ? 'Kitchen' : 'Lobby';
   }
 

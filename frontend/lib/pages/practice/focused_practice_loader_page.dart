@@ -6,9 +6,14 @@ import 'package:frontend/services/learning_service.dart';
 import 'focused_practice_page.dart';
 
 class FocusedPracticeLoaderPage extends StatefulWidget {
-  const FocusedPracticeLoaderPage({this.learningService, super.key});
+  const FocusedPracticeLoaderPage({
+    this.learningService,
+    this.walkthroughTargetKey,
+    super.key,
+  });
 
   final LearningService? learningService;
+  final GlobalKey? walkthroughTargetKey;
 
   @override
   State<FocusedPracticeLoaderPage> createState() =>
@@ -74,6 +79,7 @@ class _FocusedPracticeLoaderPageState extends State<FocusedPracticeLoaderPage> {
           masteryThreshold: block.masteryThreshold,
           words: data.words,
           learningService: widget.learningService,
+          walkthroughTargetKey: widget.walkthroughTargetKey,
         );
       },
     );

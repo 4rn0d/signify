@@ -8,10 +8,16 @@ import '../theme/app_theme.dart';
 import '../widgets/avatar_options.dart';
 
 class LeaderboardPage extends StatefulWidget {
-  const LeaderboardPage({super.key, this.statsService, this.profileService});
+  const LeaderboardPage({
+    super.key,
+    this.statsService,
+    this.profileService,
+    this.walkthroughTargetKey,
+  });
 
   final ProfileStatsService? statsService;
   final UserProfileService? profileService;
+  final GlobalKey? walkthroughTargetKey;
 
   @override
   State<LeaderboardPage> createState() => _LeaderboardPageState();
@@ -96,6 +102,7 @@ class _LeaderboardPageState extends State<LeaderboardPage> {
                 child: Padding(
                   padding: const EdgeInsets.all(24),
                   child: Card(
+                    key: widget.walkthroughTargetKey,
                     margin: EdgeInsets.zero,
                     child: Padding(
                       padding: const EdgeInsets.all(20),

@@ -1,10 +1,14 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/services/auth_service.dart';
 import 'package:frontend/services/profile_stats_service.dart';
 import 'package:frontend/services/user_profile_service.dart';
 
 class MapHud extends StatefulWidget {
-  const MapHud({super.key});
+  const MapHud({this.walkthroughActive, this.onReplayWalkthrough, super.key});
+
+  final ValueListenable<bool>? walkthroughActive;
+  final VoidCallback? onReplayWalkthrough;
 
   @override
   State<MapHud> createState() => _MapHudState();
@@ -178,6 +182,30 @@ class _MapHudState extends State<MapHud> {
             ),
           ),
         ),
+        if (widget.walkthroughActive != null &&
+            widget.onReplayWalkthrough != null)
+          Align(
+            alignment: Alignment.bottomLeft,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: ValueListenableBuilder<bool>(
+                  valueListenable: widget.walkthroughActive!,
+                  builder: (context, active, _) {
+                    if (active) return const SizedBox.shrink();
+                    return OutlinedButton.icon(
+                      onPressed: widget.onReplayWalkthrough,
+                      icon: const Icon(Icons.replay_rounded),
+                      label: const Text('Replay walkthrough'),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: colors.surface,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
         // The settings button is drawn app-wide by GlobalSettingsButton.
       ],
     );
