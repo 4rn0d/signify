@@ -26,15 +26,25 @@ WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
 COPY model/requirements.txt model/requirements.txt
 RUN pip install -r backend/requirements.txt \
- && pip install --extra-index-url https://pypi.nvidia.com/ \
+ && pip install \
       rtmlib onnxruntime-gpu==1.22.0 \
       nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-runtime-cu12 \
       nvidia-cuda-nvrtc-cu12 nvidia-cufft-cu12 nvidia-curand-cu12 \
-      nvidia-nvjitlink-cu12 "tensorrt-cu12~=10.0" \
+      nvidia-nvjitlink-cu12 \
  # rtmlib pulls in the CPU onnxruntime, which silently replaces the GPU
  # build (model/README.md). Same repair as on Windows.
  && pip uninstall -y onnxruntime \
  && pip install --force-reinstall --no-deps onnxruntime-gpu==1.22.0
+
+# TensorRT (~3 GB) is optional: without it the pose detector runs on CUDA
+# (webcam_demo_rtm.py falls back by itself), at the cost of a small accuracy
+# drop, since the word model was trained on TensorRT features (4.4% of
+# frames differ). Its own layer, so turning it on doesn't redo the above.
+#   build: args: WITH_TENSORRT: "1"   (deploy/compose.yaml)
+ARG WITH_TENSORRT=0
+RUN if [ "$WITH_TENSORRT" = "1" ]; then \
+      pip install --extra-index-url https://pypi.nvidia.com/ "tensorrt-cu12~=10.0"; \
+    fi
 
 COPY backend backend
 COPY model/src model/src
