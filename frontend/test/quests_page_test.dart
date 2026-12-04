@@ -9,9 +9,13 @@ class _FakeQuestRepository implements QuestRepository {
 
   QuestBoard board;
   final List<String> claimCalls = [];
+  int loadCalls = 0;
 
   @override
-  Future<QuestBoard> loadQuests(String uid) async => board;
+  Future<QuestBoard> loadQuests(String uid) async {
+    loadCalls++;
+    return board;
+  }
 
   @override
   Future<bool> claimQuest(String uid, String claimId) async {
@@ -160,6 +164,28 @@ QuestBoard _board({bool allDailyClaimed = false}) {
 }
 
 void main() {
+  testWidgets('reloads quests when the app resumes', (
+    WidgetTester tester,
+  ) async {
+    final quests = _FakeQuestRepository(_board());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: QuestsPage(
+          userId: 'player-1',
+          questService: quests,
+          soundSettings: _FakeSoundSettingsController(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(quests.loadCalls, 1);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(quests.loadCalls, 2);
+  });
+
   testWidgets('shows daily quests, trio bonus, and permanent achievements', (
     WidgetTester tester,
   ) async {
