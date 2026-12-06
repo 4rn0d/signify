@@ -8,12 +8,11 @@
 # aslc_word_model.zip in /etc/komodo/stacks/signify/weights (never in git).
 services:
   signify-server:
-    build:
-      # Built on Odin straight from GitHub: the image holds code and the
-      # letter model only (see .dockerignore).
-      context: https://github.com/4rn0d/signify.git#main
-      dockerfile: backend/Dockerfile
-    image: signify-server:local
+    # Built by GitHub Actions (.github/workflows/signify-server-image.yml) and
+    # pulled from GHCR: Odin never builds it. Code and the letter model only,
+    # no word weights (see .dockerignore). Roll back with a :sha-<short> tag.
+    image: ghcr.io/4rn0d/signify-server:latest
+    pull_policy: always
     container_name: signify-server
     restart: unless-stopped
     ports:
