@@ -9,8 +9,11 @@
 FROM python:3.11-slim-bookworm
 
 # libgl1 / libglib2.0-0: OpenCV and MediaPipe load them even headless.
+# libegl1 / libgles2: MediaPipe Tasks (HandLandmarker) dlopens libEGL.so.1
+# at start-up, GPU delegate or not.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+ && apt-get install -y --no-install-recommends \
+      libgl1 libglib2.0-0 libegl1 libgles2 \
  && rm -rf /var/lib/apt/lists/*
 
 ENV PIP_NO_CACHE_DIR=1 \
