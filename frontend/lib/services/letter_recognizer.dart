@@ -30,11 +30,14 @@ class LetterServerException implements Exception {
   String toString() => message;
 }
 
-/// Sends camera frames to the local sign server (backend/server.py), which
-/// runs the same pipeline as the Python letter demo.
+/// Sends camera frames to the sign server (backend/server.py), which runs the
+/// same pipeline as the Python letter demo.
 ///
-/// The server address defaults to http://127.0.0.1:8000. Override it at build
-/// time, e.g. for the Android emulator, which reaches the host at 10.0.2.2:
+/// The server address defaults to the deployed server on Odin (LAN only, no
+/// public route: see deploy/compose.yaml). Override it at build time, e.g. to
+/// use a server running on this machine, or from the Android emulator, which
+/// reaches the host at 10.0.2.2:
+///   flutter run --dart-define=LETTER_SERVER=http://127.0.0.1:8000
 ///   flutter run --dart-define=LETTER_SERVER=http://10.0.2.2:8000
 class LetterRecognizer {
   LetterRecognizer({String? serverUrl})
@@ -42,9 +45,12 @@ class LetterRecognizer {
         serverUrl ??
             const String.fromEnvironment(
               'LETTER_SERVER',
-              defaultValue: 'http://127.0.0.1:8000',
+              defaultValue: defaultServer,
             ),
       ).resolve('/letter');
+
+  /// The sign server deployed on Odin (deploy/compose.yaml).
+  static const defaultServer = 'http://10.0.0.18:8000';
 
   final Uri _endpoint;
   final http.Client _client = http.Client();
@@ -58,12 +64,12 @@ class LetterRecognizer {
             headers: const {'Content-Type': 'application/octet-stream'},
             body: image,
           )
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 5));
     } on TimeoutException {
       throw const LetterServerException('Letter server is not responding.');
     } catch (_) {
       throw const LetterServerException(
-        'Letter server unreachable. Start backend/server.py.',
+        'Letter server unreachable. Are you on the home network?',
       );
     }
 
