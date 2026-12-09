@@ -189,7 +189,7 @@ class Menu extends World {
       cookbookButton = CookbookMapButton(
         position: Vector2(cookbookObject.x, cookbookObject.y)..round(),
         size: Vector2(cookbookObject.width, cookbookObject.height),
-        label: 'Alphabet cookbook',
+        label: 'Cookbook',
         onPressed: onCookbookPressed,
       ),
     );

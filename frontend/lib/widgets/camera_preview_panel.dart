@@ -11,6 +11,7 @@ class CameraPreviewPanel extends StatelessWidget {
     required this.onMacOSCameraInitialized,
     this.isBlank = false,
     this.topRightAction,
+    this.macOSMode = CameraMacOSMode.photo,
     super.key,
   });
 
@@ -21,6 +22,9 @@ class CameraPreviewPanel extends StatelessWidget {
   final bool isBlank;
   final ValueChanged<CameraMacOSController> onMacOSCameraInitialized;
   final Widget? topRightAction;
+
+  /// Video for pages that record (camera_macos can't record in photo mode).
+  final CameraMacOSMode macOSMode;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +40,7 @@ class CameraPreviewPanel extends StatelessWidget {
           showProgress: true,
         ),
       _ when isMacOS => CameraMacOSView(
-          cameraMode: CameraMacOSMode.photo,
+          cameraMode: macOSMode,
           enableAudio: false,
           fit: BoxFit.cover,
           onCameraInizialized: onMacOSCameraInitialized,
