@@ -84,6 +84,12 @@ suivie d une image a l autre est mieux detectee.
 
 ### Mots : `POST /word`
 
+L app l utilise dans l onglet « Words » du livre de recettes (Cookbook,
+`frontend/lib/pages/word_practice_page.dart`) : compte a rebours
+de 3 s, 4 s de video, puis le mot vu et les autres hypotheses. Les variantes
+d un meme mot (BED1 / BED2...) comptent toutes comme justes
+(`frontend/lib/models/sign_words.dart`).
+
 Une video d environ 4 s (MP4, WebM...) d une personne qui fait UN signe ; la
 reponse donne les 5 mots les plus probables parmi les 100 du vocabulaire
 (liste : `model/models/aslc_gru_rtmpose.meta.json`, cle `classes`).
@@ -116,6 +122,22 @@ chaine, pas la precision.
 | telephone sur le meme Wi-Fi | `python backend/server.py --host 0.0.0.0` | `--dart-define=LETTER_SERVER=http://<ip-du-pc>:8000` |
 
 Avec `--host 0.0.0.0`, tout le reseau local peut joindre le serveur.
+
+### Authentification
+
+Avec `--firebase-project signify-d70ad` (ou `SIGNIFY_FIREBASE_PROJECT`, que
+`deploy/compose.yaml` definit), `/letter` et `/word` exigent
+`Authorization: Bearer <jeton d identite Firebase>` : 401 sans jeton valide.
+L app l envoie toute seule (`frontend/lib/services/sign_server_auth.dart`) ;
+il faut seulement etre connecte. `/health` reste ouvert (healthcheck Docker).
+
+`--allowed-uids uid1,uid2` (ou `SIGNIFY_ALLOWED_UIDS`) limite l acces a ces
+comptes : 403 pour les autres. Vide (deploiement actuel) : tout compte de
+l app est accepte, et n importe qui peut en creer un.
+
+La verification (`backend/firebase_auth.py`) n utilise que la bibliotheque
+standard : signature RS256 avec les cles publiques de Google, projet, dates.
+Sans `--firebase-project`, aucune authentification : pour le poste local.
 
 ### Licence
 

@@ -1,8 +1,9 @@
 # Signify sign server on Odin (Komodo stack: /etc/komodo/stacks/signify).
 #
-# Private, LAN / NetBird only: the word model's ASL Citizen licence is
-# research and non-commercial, so this must NOT get a public route
-# (no netbird-traefik / 4rn0d.com hostname).
+# /letter and /word require a Firebase ID token from the app's project
+# (backend/firebase_auth.py), so the server can sit behind a public route.
+# Any signed-in account of the app can use it for now. To restrict it to
+# given accounts, set SIGNIFY_ALLOWED_UIDS in Komodo's stack environment.
 #
 # Word weights: put the 5 aslc_gru_rtmpose_s0_k*.keras files from
 # aslc_word_model.zip in /etc/komodo/stacks/signify/weights (never in git).
@@ -17,6 +18,11 @@ services:
     restart: unless-stopped
     ports:
       - "8000:8000"
+    environment:
+      SIGNIFY_FIREBASE_PROJECT: signify-d70ad
+      # Comma-separated Firebase uids (Firebase console > Authentication).
+      # Empty = any account of the project.
+      SIGNIFY_ALLOWED_UIDS: ${SIGNIFY_ALLOWED_UIDS:-}
     volumes:
       - ./weights:/weights:ro
       - ./cache:/root/.cache

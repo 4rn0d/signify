@@ -45,8 +45,11 @@ MODEL = os.path.join(os.path.dirname(HERE), "model")
 sys.path.insert(0, os.path.join(MODEL, "src", "alphabet"))
 
 import webcam_demo_alphabet as letter_demo  # noqa: E402
+from firebase_auth import AuthError, FirebaseTokenVerifier  # noqa: E402
 from hand_segmenter import GRABCUT_REALTIME, HandSegmenter  # noqa: E402
 
+# Une video de 4 s fait quelques Mo ; au-dela, c est une erreur ou un abus.
+MAX_BODY_BYTES = 64 * 1024 * 1024
 TOP_LETTERS = 3
 TOP_WORDS = 5
 # Comme l extraction d ASL Citizen : une video ou la personne manque dans
@@ -179,7 +182,7 @@ class WordRecognizer:
         return result
 
 
-def make_handler(letters, words, words_error):
+def make_handler(letters, words, words_error, verifier=None):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status, payload):
             body = json.dumps(payload).encode("utf-8")
@@ -192,14 +195,35 @@ def make_handler(letters, words, words_error):
             self.wfile.write(body)
 
         def _body(self):
-            length = int(self.headers.get("Content-Length", 0))
+            """Le corps, ou None (reponse d erreur deja envoyee)."""
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                length = -1
+            if length < 0:
+                self._send(400, {"error": "Content-Length invalide"})
+                return None
+            if length > MAX_BODY_BYTES:
+                self._send(413, {"error": f"corps trop gros (max {MAX_BODY_BYTES} octets)"})
+                return None
             return self.rfile.read(length) if length else b""
+
+        def _authorized(self):
+            """Verifie le jeton Firebase ; sinon repond 401 / 403 et renvoie False."""
+            if verifier is None:
+                return True
+            try:
+                verifier.verify(self.headers.get("Authorization"))
+                return True
+            except AuthError as error:
+                self._send(403 if error.forbidden else 401, {"error": str(error)})
+                return False
 
         def do_OPTIONS(self):
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
             self.end_headers()
 
         def do_GET(self):
@@ -215,19 +239,26 @@ def make_handler(letters, words, words_error):
 
         def do_POST(self):
             url = urlparse(self.path)
+            if url.path not in ("/letter", "/word"):
+                self._send(404, {"error": "inconnu ; voir POST /letter, POST /word"})
+                return
+            # Lire le corps avant de repondre 401 : sinon le client, encore en
+            # train d envoyer, voit une connexion coupee au lieu du 401.
+            body = self._body()
+            if body is None or not self._authorized():
+                return
             if url.path == "/letter":
-                data = np.frombuffer(self._body(), dtype=np.uint8)
+                data = np.frombuffer(body, dtype=np.uint8)
                 frame = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
                 if frame is None:
                     self._send(400, {"error": "corps attendu : une image JPEG ou PNG"})
                     return
                 mirror = parse_qs(url.query).get("mirror", ["1"])[0] != "0"
                 self._send(200, letters.recognize(frame, mirror=mirror))
-            elif url.path == "/word":
+            else:
                 if words is None:
                     self._send(503, {"error": f"modele des mots non charge : {words_error}"})
                     return
-                body = self._body()
                 if not body:
                     self._send(400, {"error": "corps attendu : une video"})
                     return
@@ -243,8 +274,6 @@ def make_handler(letters, words, words_error):
                     self._send(400, {"error": "video illisible (MP4 ou WebM attendu)"})
                 else:
                     self._send(200, result)
-            else:
-                self._send(404, {"error": "inconnu ; voir POST /letter, POST /word"})
 
         def log_message(self, format, *args):
             pass                     # une ligne par image noierait la console
@@ -261,7 +290,26 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--no-words", action="store_true",
                         help="ne pas charger le modele des mots (GPU, ~1 min)")
+    parser.add_argument("--firebase-project",
+                        default=os.environ.get("SIGNIFY_FIREBASE_PROJECT"),
+                        help="exiger un jeton Firebase de ce projet sur /letter et "
+                             "/word (ex. signify-d70ad) ; env SIGNIFY_FIREBASE_PROJECT")
+    parser.add_argument("--allowed-uids",
+                        default=os.environ.get("SIGNIFY_ALLOWED_UIDS", ""),
+                        help="uids Firebase autorises, separes par des virgules ; "
+                             "vide = tout compte du projet ; env SIGNIFY_ALLOWED_UIDS")
     args = parser.parse_args()
+
+    verifier = None
+    allowed = [uid.strip() for uid in args.allowed_uids.split(",") if uid.strip()]
+    if args.firebase_project:
+        verifier = FirebaseTokenVerifier(args.firebase_project, allowed)
+        print(f"Auth : jeton Firebase exige (projet {args.firebase_project}, "
+              f"{f'{len(allowed)} uid(s) autorise(s)' if allowed else 'tout compte'})")
+    else:
+        if allowed:
+            parser.error("--allowed-uids demande --firebase-project")
+        print("Auth : AUCUNE (pas de --firebase-project) ; a reserver au poste local")
 
     letters = LetterRecognizer()
     print(f"Lettres : {letters.description}")
@@ -275,7 +323,7 @@ def main():
             print(f"Mots : NON CHARGES ({words_error}) ; /word repondra 503")
 
     server = ThreadingHTTPServer((args.host, args.port),
-                                 make_handler(letters, words, words_error))
+                                 make_handler(letters, words, words_error, verifier))
     print(f"Pret : http://{args.host}:{args.port}  (POST /letter, POST /word ; "
           f"Ctrl+C pour arreter)")
     try:
