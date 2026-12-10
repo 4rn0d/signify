@@ -116,9 +116,9 @@ class _MapHudState extends State<MapHud> {
                                   message: _xpTooltip(snapshot),
                                   child: Text(
                                     _xpValue(snapshot),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelLarge,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.labelLarge,
                                   ),
                                 );
                               },
@@ -165,9 +165,9 @@ class _MapHudState extends State<MapHud> {
                                   message: _streakTooltip(snapshot),
                                   child: Text(
                                     _streakValue(snapshot),
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelLarge,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.labelLarge,
                                   ),
                                 );
                               },

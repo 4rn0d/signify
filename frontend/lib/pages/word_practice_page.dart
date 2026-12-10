@@ -6,11 +6,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../exercises/exercise_widgets.dart';
+import '../models/sign_videos.dart';
 import '../models/sign_words.dart';
 import '../services/audio_settings_service.dart';
 import '../services/capture_cleanup.dart';
 import '../services/word_recognizer.dart';
 import '../widgets/camera_preview_panel.dart';
+import '../widgets/sign_video_panel.dart';
 
 enum _Phase { idle, countdown, recording, analyzing, result }
 
@@ -23,6 +25,7 @@ class WordPracticePage extends StatefulWidget {
     required this.words,
     this.startIndex = 0,
     this.recognizer,
+    this.embedVideo,
     super.key,
   }) : assert(words.length > 0);
 
@@ -32,6 +35,9 @@ class WordPracticePage extends StatefulWidget {
   /// For tests; a real [WordRecognizer] otherwise.
   final WordRecognizer? recognizer;
 
+  /// For tests: false shows the reference video as a link (SignVideoPanel).
+  final bool? embedVideo;
+
   @override
   State<WordPracticePage> createState() => _WordPracticePageState();
 }
@@ -40,8 +46,7 @@ class _WordPracticePageState extends State<WordPracticePage>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   static const _countdownSeconds = 3;
 
-  late final WordRecognizer _recognizer =
-      widget.recognizer ?? WordRecognizer();
+  late final WordRecognizer _recognizer = widget.recognizer ?? WordRecognizer();
   late final AnimationController _recordProgress = AnimationController(
     vsync: this,
     duration: WordRecognizer.recordDuration,
@@ -67,8 +72,7 @@ class _WordPracticePageState extends State<WordPracticePage>
 
   SignWord get _word => widget.words[_index];
 
-  bool get _isMacOS =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+  bool get _isMacOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
 
   @override
   void initState() {
@@ -329,9 +333,9 @@ class _WordPracticePageState extends State<WordPracticePage>
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final busy = _phase == _Phase.countdown ||
+    final busy =
+        _phase == _Phase.countdown ||
         _phase == _Phase.recording ||
         _phase == _Phase.analyzing;
 
@@ -341,9 +345,8 @@ class _WordPracticePageState extends State<WordPracticePage>
         onPressed: withUiPop(
           _cameraLoading
               ? null
-              : () => unawaited(
-                  _cameraEnabled ? _closeCamera() : _openCamera(),
-                ),
+              : () =>
+                    unawaited(_cameraEnabled ? _closeCamera() : _openCamera()),
         ),
         icon: Icon(
           _cameraEnabled ? Icons.close_rounded : Icons.videocam_rounded,
@@ -353,43 +356,18 @@ class _WordPracticePageState extends State<WordPracticePage>
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          'Word ${_index + 1} of ${widget.words.length}',
-        ),
+        title: Text('Word ${_index + 1} of ${widget.words.length}'),
       ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
+            constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'Sign',
-                    textAlign: TextAlign.center,
-                    style: textTheme.titleMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                  Text(
-                    _word.label,
-                    key: const ValueKey('word-practice-target'),
-                    textAlign: TextAlign.center,
-                    style: textTheme.displaySmall?.copyWith(
-                      color: colors.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  if (_word.hint != null)
-                    Text(
-                      _word.hint!,
-                      textAlign: TextAlign.center,
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
+                  _buildTarget(context),
                   const SizedBox(height: 16),
                   Expanded(
                     child: Stack(
@@ -400,7 +378,8 @@ class _WordPracticePageState extends State<WordPracticePage>
                             controller: _cameraController,
                             isLoading: _cameraLoading,
                             error: _cameraError,
-                            isBlank: !_cameraEnabled &&
+                            isBlank:
+                                !_cameraEnabled &&
                                 !_cameraLoading &&
                                 _cameraError == null,
                             onMacOSCameraInitialized: _onMacOSCameraInitialized,
@@ -434,6 +413,82 @@ class _WordPracticePageState extends State<WordPracticePage>
           ),
         ),
       ),
+    );
+  }
+
+  /// The word to sign, with its reference video beside it on wide screens
+  /// and under it on narrow ones.
+  Widget _buildTarget(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final videoIds = _word.videoIds;
+
+    final word = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Sign',
+          textAlign: TextAlign.center,
+          style: textTheme.titleMedium?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+        Text(
+          _word.label,
+          key: const ValueKey('word-practice-target'),
+          textAlign: TextAlign.center,
+          style: textTheme.displaySmall?.copyWith(
+            color: colors.primary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        if (_word.hint != null)
+          Text(
+            _word.hint!,
+            textAlign: TextAlign.center,
+            style: textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+      ],
+    );
+    if (videoIds.isEmpty) return word;
+
+    // One player for the whole page: a new word swaps the video in place,
+    // which is much faster than starting a new player.
+    final video = SignVideoPanel(
+      videoIds: videoIds,
+      embedded: widget.embedVideo,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 640) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: word),
+              const SizedBox(width: 16),
+              // Large, so YouTube's overlay covers less of the sign.
+              SizedBox(width: 460, child: video),
+            ],
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            word,
+            const SizedBox(height: 8),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: video,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -488,7 +543,8 @@ class _WordPracticePageState extends State<WordPracticePage>
   }
 
   Widget _buildActions(bool busy) {
-    final correct = _phase == _Phase.result &&
+    final correct =
+        _phase == _Phase.result &&
         (_prediction?.personFound ?? false) &&
         _word.matches(_prediction?.gloss);
     final canRecord = !busy && _cameraReady;
@@ -514,9 +570,7 @@ class _WordPracticePageState extends State<WordPracticePage>
               : FilledButton.icon(
                   onPressed: withUiPop(canRecord ? _startCountdown : null),
                   icon: const Icon(Icons.fiber_manual_record_rounded),
-                  label: Text(
-                    _phase == _Phase.result ? 'Try again' : 'Record',
-                  ),
+                  label: Text(_phase == _Phase.result ? 'Try again' : 'Record'),
                 ),
         ),
       ],

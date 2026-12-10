@@ -49,7 +49,8 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
     ),
     (
       title: 'Daily quests',
-      description: 'Complete these daily challenges and claim XP rewards. They refresh each day.',
+      description:
+          'Complete these daily challenges and claim XP rewards. They refresh each day.',
       nextLabel: 'Back to tavern',
     ),
     (
@@ -59,7 +60,8 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
     ),
     (
       title: 'Leaderboard',
-      description: 'See the top learners and where you rank. Your XP comes from practice and quests.',
+      description:
+          'See the top learners and where you rank. Your XP comes from practice and quests.',
       nextLabel: 'Back to tavern',
     ),
     (
@@ -69,7 +71,8 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
     ),
     (
       title: 'Practice with Gragas',
-      description: 'Work through a short set of letter exercises. Gragas celebrates your correct answers.',
+      description:
+          'Work through a short set of letter exercises. Gragas celebrates your correct answers.',
       nextLabel: 'Back to tavern',
     ),
     (
@@ -79,12 +82,14 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
     ),
     (
       title: 'Your alphabet cookbook',
-      description: 'Tap the highlighted cookbook to browse all 26 ASL letters and revisit their signs.',
+      description:
+          'Tap the highlighted cookbook to browse all 26 ASL letters and revisit their signs.',
       nextLabel: null,
     ),
     (
       title: 'The alphabet library',
-      description: 'Each card shows a letter and its sign. Choose any letter whenever you want to practice it.',
+      description:
+          'Each card shows a letter and its sign. Choose any letter whenever you want to practice it.',
       nextLabel: 'Back to tavern',
     ),
     (
@@ -94,7 +99,8 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
     ),
     (
       title: 'Endless practice',
-      description: 'Practice the alphabet at your own pace. The sign stays visible while you try it with your camera.',
+      description:
+          'Practice the alphabet at your own pace. The sign stays visible while you try it with your camera.',
       nextLabel: 'Finish tour',
     ),
   ];
@@ -159,13 +165,15 @@ class _WalkthroughOverlayState extends State<WalkthroughOverlay>
                     const SizedBox(height: 4),
                     Text(
                       step.title,
-                      style: Theme.of(context).textTheme.titleMedium
-                          ?.copyWith(color: TavernPalette.ink),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: TavernPalette.ink,
+                      ),
                     ),
                     Text(
                       step.description,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: TavernPalette.ink),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: TavernPalette.ink),
                     ),
                   ],
                 );
