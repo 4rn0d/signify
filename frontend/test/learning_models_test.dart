@@ -43,7 +43,9 @@ void main() {
     );
     final mastered = LearningBlock.generate(
       activeLetters: [_letter('A', order: 1)],
-      progressByLetterId: {'A': _progress(config.masteryThreshold)},
+      progressByLetterId: {
+        'A': _progress(config.masteryThreshold, wordsSpelled: 2),
+      },
       config: config,
     );
 
@@ -51,6 +53,67 @@ void main() {
     expect(noLetters.activeLetterCount, 0);
     expect(mastered.letters, isEmpty);
     expect(mastered.activeLetterCount, 1);
+  });
+
+  test('a maxed-out letter is not mastered until it spells enough words', () {
+    expect(config.masterySpelledWords, 2);
+    final maxed = _progress(10, wordsSpelled: 1);
+    expect(
+      maxed.isMastered(masteryThreshold: 10, masterySpelledWords: 2),
+      isFalse,
+    );
+    expect(
+      _progress(9, wordsSpelled: 5)
+          .isMastered(masteryThreshold: 10, masterySpelledWords: 2),
+      isFalse,
+    );
+
+    final block = LearningBlock.generate(
+      activeLetters: [_letter('A', order: 1)],
+      progressByLetterId: {'A': maxed},
+      config: config,
+    );
+    expect(block.letters.map((entry) => entry.letter.id), ['A']);
+    expect(block.letters.single.masteryGap, 0);
+
+    final afterWord = maxed.applyResults(
+      [true],
+      masteryThreshold: 10,
+      spelledWord: true,
+    );
+    expect(afterWord.wordsSpelled, 2);
+    expect(
+      afterWord.isMastered(masteryThreshold: 10, masterySpelledWords: 2),
+      isTrue,
+    );
+  });
+
+  test('spelled-word count and config default parse from Firestore data', () {
+    final parsed = LearningConfig.fromMap({
+      'masteryThreshold': 10,
+      'spellingEligibilityThreshold': 5,
+      'defaultBlockSize': 2,
+    });
+    expect(parsed.masterySpelledWords, 2);
+    expect(
+      LetterProgress.fromMap({
+        'masteryScore': 1,
+        'totalAttempts': 1,
+        'correctAttempts': 1,
+        'incorrectAttempts': 0,
+      }).wordsSpelled,
+      0,
+    );
+    expect(
+      LetterProgress.fromMap({
+        'masteryScore': 1,
+        'totalAttempts': 1,
+        'correctAttempts': 1,
+        'incorrectAttempts': 0,
+        'wordsSpelled': 3,
+      }).wordsSpelled,
+      3,
+    );
   });
 
   test('language matching ignores case and surrounding whitespace', () {
@@ -149,9 +212,11 @@ LearningLetter _letter(
       isActive: isActive,
     );
 
-LetterProgress _progress(int masteryScore) => LetterProgress(
+LetterProgress _progress(int masteryScore, {int wordsSpelled = 0}) =>
+    LetterProgress(
       masteryScore: masteryScore,
       totalAttempts: 0,
       correctAttempts: 0,
       incorrectAttempts: 0,
+      wordsSpelled: wordsSpelled,
     );

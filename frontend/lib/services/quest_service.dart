@@ -342,11 +342,10 @@ class QuestService implements QuestRepository {
       activity: records,
       progress: letters,
       masteryThreshold: config.masteryThreshold,
+      masterySpelledWords: config.masterySpelledWords,
       now: now,
     );
-    final masteredSigns = letters
-        .where((letter) => letter.masteryScore >= config.masteryThreshold)
-        .length;
+    final masteredSigns = stats.signsLearned;
     final level = ProfileStatsService.levelFor(math.max(0, exp.toInt()));
     final claimedIds = {
       for (final claim in claimSnapshots)
@@ -458,9 +457,9 @@ class QuestService implements QuestRepository {
     final byId = {
       for (final template in _dailyTemplates) template.id: template,
     };
-    return dailyQuestIdsForDate(date)
-        .map((id) => byId[id]!)
-        .toList(growable: false);
+    return dailyQuestIdsForDate(
+      date,
+    ).map((id) => byId[id]!).toList(growable: false);
   }
 
   QuestItem _itemFor(

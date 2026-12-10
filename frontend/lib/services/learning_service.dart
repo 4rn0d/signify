@@ -5,7 +5,7 @@ class LearningService {
   static const xpPerCorrectExercise = 10;
 
   LearningService({FirebaseFirestore? firestore})
-      : _firestore = firestore ?? FirebaseFirestore.instance;
+    : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
 
@@ -39,12 +39,14 @@ class LearningService {
     String? language,
   }) async {
     final config = await loadConfig();
-    final letterSnapshot =
-        await _letters.where('isActive', isEqualTo: true).get();
+    final letterSnapshot = await _letters
+        .where('isActive', isEqualTo: true)
+        .get();
     final activeLetters = letterSnapshot.docs
         .map((doc) => LearningLetter.fromMap(doc.id, doc.data()))
         .where(
-            (letter) => language == null || letter.matchesLanguage(language));
+          (letter) => language == null || letter.matchesLanguage(language),
+        );
     final progress = await _loadProgress(uid);
 
     return LearningBlock.generate(
@@ -112,7 +114,10 @@ class LearningService {
   }) {
     if (wordId.trim().isEmpty) {
       throw ArgumentError.value(
-          wordId, 'wordId', 'A word document ID is required.');
+        wordId,
+        'wordId',
+        'A word document ID is required.',
+      );
     }
     if (letterResults.isEmpty) {
       throw ArgumentError.value(
@@ -136,6 +141,7 @@ class LearningService {
         'letterResults': letterResults.map((result) => result.toMap()).toList(),
       },
       results: letterResults,
+      isWordSpelling: true,
     );
   }
 
@@ -172,14 +178,19 @@ class LearningService {
     required String uid,
     required Map<String, Object> attempt,
     required List<LetterAttemptResult> results,
+    bool isWordSpelling = false,
   }) async {
     final progressCollection = _userCollection(uid);
-    final attemptCollection =
-        _firestore.collection('users').doc(uid).collection('attempts');
+    final attemptCollection = _firestore
+        .collection('users')
+        .doc(uid)
+        .collection('attempts');
     final attemptDocument = attemptCollection.doc();
     final profileDocument = _firestore.collection('users').doc(uid);
     final configDocument = _configDocument;
     final isCorrect = results.every((result) => result.isCorrect);
+    // A fully correct word is the final test toward mastering its letters.
+    final spelledWord = isWordSpelling && isCorrect;
     final progressDocuments = {
       for (final result in results)
         result.letterId: progressCollection.doc(result.letterId),
@@ -190,7 +201,8 @@ class LearningService {
       final configData = configSnapshot.data();
       if (configData == null) {
         throw StateError(
-            'Firestore document learningConfig/default is missing.');
+          'Firestore document learningConfig/default is missing.',
+        );
       }
       final config = LearningConfig.fromMap(configData);
 
@@ -220,12 +232,14 @@ class LearningService {
         final updated = current.applyResults(
           resultsByLetter[entry.key]!,
           masteryThreshold: config.masteryThreshold,
+          spelledWord: spelledWord,
         );
         transaction.set(entry.value, {
           'masteryScore': updated.masteryScore,
           'totalAttempts': updated.totalAttempts,
           'correctAttempts': updated.correctAttempts,
           'incorrectAttempts': updated.incorrectAttempts,
+          'wordsSpelled': updated.wordsSpelled,
           'lastPracticedAt': FieldValue.serverTimestamp(),
           'updatedAt': FieldValue.serverTimestamp(),
         });

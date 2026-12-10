@@ -30,10 +30,13 @@ class PracticeQuestion {
 ///   then signing with the image as a guide, then signing from memory.
 /// - Results are applied locally as the session goes, so a letter moves up
 ///   (or back down) a stage without waiting for the next session.
+/// - A letter with a maxed-out score still needs to be spelled correctly in
+///   [masterySpelledWords] words (the final test), so it gets word spelling.
 class PracticePlanner {
   PracticePlanner({
     required List<LetterMastery> letters,
     required this.masteryThreshold,
+    this.masterySpelledWords = LearningConfig.defaultMasterySpelledWords,
     this.hasSpellingWords = false,
     Random? random,
   }) : assert(letters.isNotEmpty),
@@ -42,12 +45,17 @@ class PracticePlanner {
        _scores = {
          for (final item in letters) item.letter.id: item.progress.masteryScore,
        },
+       _wordsSpelled = {
+         for (final item in letters) item.letter.id: item.progress.wordsSpelled,
+       },
        _random = random ?? Random();
 
   final List<LearningLetter> letters;
   final int masteryThreshold;
+  final int masterySpelledWords;
   final bool hasSpellingWords;
   final Map<String, int> _scores;
+  final Map<String, int> _wordsSpelled;
   final Random _random;
   PracticeQuestion? _previous;
 
@@ -79,6 +87,13 @@ class PracticePlanner {
 
   int scoreOf(String letterId) => _scores[letterId] ?? 0;
 
+  int wordsSpelledOf(String letterId) => _wordsSpelled[letterId] ?? 0;
+
+  /// Score is maxed but the word-spelling final test isn't passed yet.
+  bool awaitsSpellingTest(String letterId) =>
+      scoreOf(letterId) >= masteryThreshold &&
+      wordsSpelledOf(letterId) < masterySpelledWords;
+
   MasteryStage stageOf(String letterId) =>
       stageFor(scoreOf(letterId), masteryThreshold);
 
@@ -98,6 +113,14 @@ class PracticePlanner {
         : max(score - 1, 0);
   }
 
+  /// Counts a correctly spelled word toward each of its letters' final test.
+  void recordSpelledWord(Iterable<String> letterIds) {
+    for (final id in letterIds.toSet()) {
+      final count = _wordsSpelled[id];
+      if (count != null) _wordsSpelled[id] = count + 1;
+    }
+  }
+
   PracticeQuestion next() {
     final letter = _pickLetter();
     final question = PracticeQuestion(letter: letter, type: _pickType(letter));
@@ -111,8 +134,13 @@ class PracticePlanner {
       pool = pool.where((letter) => letter.id != _previous!.letter.id).toList();
     }
     // Weight = gap + 1, so mastered letters still show up now and then.
+    // Letters waiting on their spelling test count as one step from mastery.
     final weights = [
-      for (final letter in pool) masteryThreshold - scoreOf(letter.id) + 1,
+      for (final letter in pool)
+        masteryThreshold -
+            scoreOf(letter.id) +
+            1 +
+            (awaitsSpellingTest(letter.id) && hasSpellingWords ? 1 : 0),
     ];
     var roll = _random.nextInt(weights.reduce((a, b) => a + b));
     for (var i = 0; i < pool.length; i++) {
@@ -123,6 +151,9 @@ class PracticePlanner {
   }
 
   PracticeExerciseType _pickType(LearningLetter letter) {
+    if (hasSpellingWords && awaitsSpellingTest(letter.id)) {
+      return PracticeExerciseType.wordSpelling;
+    }
     var pool = _exercisesByStage[stageOf(letter.id)]!
         .where(
           (type) =>

@@ -3,11 +3,17 @@ class LearningConfig {
     required this.masteryThreshold,
     required this.spellingEligibilityThreshold,
     required this.defaultBlockSize,
+    this.masterySpelledWords = defaultMasterySpelledWords,
   });
+
+  /// Words a letter must be part of, spelled correctly, before it counts as
+  /// mastered (on top of reaching [masteryThreshold]).
+  static const defaultMasterySpelledWords = 2;
 
   final int masteryThreshold;
   final int spellingEligibilityThreshold;
   final int defaultBlockSize;
+  final int masterySpelledWords;
 
   factory LearningConfig.fromMap(Map<String, dynamic> data) {
     final config = LearningConfig(
@@ -17,9 +23,13 @@ class LearningConfig {
         'spellingEligibilityThreshold',
       ),
       defaultBlockSize: _readInt(data, 'defaultBlockSize'),
+      masterySpelledWords: data.containsKey('masterySpelledWords')
+          ? _readInt(data, 'masterySpelledWords')
+          : defaultMasterySpelledWords,
     );
     if (config.masteryThreshold <= 0 ||
         config.spellingEligibilityThreshold < 0 ||
+        config.masterySpelledWords < 0 ||
         config.defaultBlockSize <= 0) {
       throw const FormatException('Learning configuration values are invalid.');
     }
@@ -148,18 +158,30 @@ class LetterProgress {
     required this.totalAttempts,
     required this.correctAttempts,
     required this.incorrectAttempts,
+    this.wordsSpelled = 0,
   });
 
   const LetterProgress.empty()
-      : masteryScore = 0,
-        totalAttempts = 0,
-        correctAttempts = 0,
-        incorrectAttempts = 0;
+    : masteryScore = 0,
+      totalAttempts = 0,
+      correctAttempts = 0,
+      incorrectAttempts = 0,
+      wordsSpelled = 0;
 
   final int masteryScore;
   final int totalAttempts;
   final int correctAttempts;
   final int incorrectAttempts;
+
+  /// Words containing this letter that were spelled entirely correctly.
+  final int wordsSpelled;
+
+  /// A letter is mastered once its score is maxed out and it has passed the
+  /// final test: being spelled correctly as part of enough words.
+  bool isMastered({
+    required int masteryThreshold,
+    required int masterySpelledWords,
+  }) => masteryScore >= masteryThreshold && wordsSpelled >= masterySpelledWords;
 
   factory LetterProgress.fromMap(Map<String, dynamic> data) {
     final progress = LetterProgress(
@@ -167,8 +189,12 @@ class LetterProgress {
       totalAttempts: _readInt(data, 'totalAttempts'),
       correctAttempts: _readInt(data, 'correctAttempts'),
       incorrectAttempts: _readInt(data, 'incorrectAttempts'),
+      wordsSpelled: data.containsKey('wordsSpelled')
+          ? _readInt(data, 'wordsSpelled')
+          : 0,
     );
     if (progress.masteryScore < 0 ||
+        progress.wordsSpelled < 0 ||
         progress.totalAttempts < 0 ||
         progress.correctAttempts < 0 ||
         progress.incorrectAttempts < 0) {
@@ -180,6 +206,7 @@ class LetterProgress {
   LetterProgress applyResults(
     Iterable<bool> results, {
     required int masteryThreshold,
+    bool spelledWord = false,
   }) {
     var score = masteryScore;
     var correct = correctAttempts;
@@ -202,23 +229,18 @@ class LetterProgress {
       totalAttempts: total,
       correctAttempts: correct,
       incorrectAttempts: incorrect,
+      wordsSpelled: wordsSpelled + (spelledWord ? 1 : 0),
     );
   }
 }
 
 class LetterAttemptResult {
-  const LetterAttemptResult({
-    required this.letterId,
-    required this.isCorrect,
-  });
+  const LetterAttemptResult({required this.letterId, required this.isCorrect});
 
   final String letterId;
   final bool isCorrect;
 
-  Map<String, Object> toMap() => {
-        'letterId': letterId,
-        'isCorrect': isCorrect,
-      };
+  Map<String, Object> toMap() => {'letterId': letterId, 'isCorrect': isCorrect};
 }
 
 class LetterMastery {
@@ -238,45 +260,55 @@ class LearningBlock {
     required this.letters,
     required this.activeLetterCount,
     required this.masteryThreshold,
+    this.masterySpelledWords = LearningConfig.defaultMasterySpelledWords,
   });
 
   final List<LetterMastery> letters;
   final int activeLetterCount;
   final int masteryThreshold;
+  final int masterySpelledWords;
 
   factory LearningBlock.generate({
     required Iterable<LearningLetter> activeLetters,
     required Map<String, LetterProgress> progressByLetterId,
     required LearningConfig config,
   }) {
-    final candidates =
-        activeLetters.where((letter) => letter.isActive).toList();
-    final prioritized = candidates
-        .where(
-      (letter) =>
-          (progressByLetterId[letter.id]?.masteryScore ?? 0) <
-          config.masteryThreshold,
-    )
-        .map((letter) {
-      final progress =
-          progressByLetterId[letter.id] ?? const LetterProgress.empty();
-      return LetterMastery(
-        letter: letter,
-        progress: progress,
-        masteryGap: config.masteryThreshold - progress.masteryScore,
-      );
-    }).toList()
-      ..sort((a, b) {
-        final byGap = b.masteryGap.compareTo(a.masteryGap);
-        if (byGap != 0) return byGap;
-        final byOrder = a.letter.order.compareTo(b.letter.order);
-        return byOrder != 0 ? byOrder : a.letter.id.compareTo(b.letter.id);
-      });
+    final candidates = activeLetters
+        .where((letter) => letter.isActive)
+        .toList();
+    final prioritized =
+        candidates
+            .where(
+              (letter) =>
+                  !(progressByLetterId[letter.id] ??
+                          const LetterProgress.empty())
+                      .isMastered(
+                        masteryThreshold: config.masteryThreshold,
+                        masterySpelledWords: config.masterySpelledWords,
+                      ),
+            )
+            .map((letter) {
+              final progress =
+                  progressByLetterId[letter.id] ?? const LetterProgress.empty();
+              return LetterMastery(
+                letter: letter,
+                progress: progress,
+                masteryGap: config.masteryThreshold - progress.masteryScore,
+              );
+            })
+            .toList()
+          ..sort((a, b) {
+            final byGap = b.masteryGap.compareTo(a.masteryGap);
+            if (byGap != 0) return byGap;
+            final byOrder = a.letter.order.compareTo(b.letter.order);
+            return byOrder != 0 ? byOrder : a.letter.id.compareTo(b.letter.id);
+          });
 
     return LearningBlock(
       letters: List.unmodifiable(prioritized.take(config.defaultBlockSize)),
       activeLetterCount: candidates.length,
       masteryThreshold: config.masteryThreshold,
+      masterySpelledWords: config.masterySpelledWords,
     );
   }
 }

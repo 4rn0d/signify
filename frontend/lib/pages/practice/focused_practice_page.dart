@@ -21,6 +21,7 @@ class FocusedPracticePage extends StatefulWidget {
   const FocusedPracticePage({
     required this.letters,
     required this.masteryThreshold,
+    this.masterySpelledWords = LearningConfig.defaultMasterySpelledWords,
     this.words = const [],
     this.learningService,
     this.soundSettings,
@@ -33,6 +34,7 @@ class FocusedPracticePage extends StatefulWidget {
   /// The letters to practice with the learner's current mastery of each.
   final List<LetterMastery> letters;
   final int masteryThreshold;
+  final int masterySpelledWords;
   final List<LearningWord> words;
   final LearningService? learningService;
   final SoundSettingsController? soundSettings;
@@ -174,6 +176,7 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
     _planner = PracticePlanner(
       letters: widget.letters,
       masteryThreshold: widget.masteryThreshold,
+      masterySpelledWords: widget.masterySpelledWords,
       hasSpellingWords: _spellingWords.isNotEmpty,
       random: _random,
     );
@@ -390,6 +393,11 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
 
     final letterResults = _letterResults(isCorrect, spellingResults);
     _recordLocally(letterResults);
+    if (_exerciseType == PracticeExerciseType.wordSpelling &&
+        letterResults.isNotEmpty &&
+        letterResults.every((result) => result.isCorrect)) {
+      _planner.recordSpelledWord(letterResults.map((r) => r.letterId));
+    }
 
     final uid = AuthService().currentUser?.uid;
     // No XP toast will show for these, so fill the barrel right away.

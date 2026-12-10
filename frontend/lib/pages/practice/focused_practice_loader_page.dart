@@ -77,6 +77,7 @@ class _FocusedPracticeLoaderPageState extends State<FocusedPracticeLoaderPage> {
         return FocusedPracticePage(
           letters: block.letters,
           masteryThreshold: block.masteryThreshold,
+          masterySpelledWords: block.masterySpelledWords,
           words: data.words,
           learningService: widget.learningService,
           walkthroughTargetKey: widget.walkthroughTargetKey,

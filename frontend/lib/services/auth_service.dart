@@ -13,8 +13,8 @@ class AuthException implements Exception {
 
 class AuthService {
   AuthService({FirebaseAuth? auth, UserProfileService? profiles})
-      : _authInstance = auth,
-        _profileService = profiles;
+    : _authInstance = auth,
+      _profileService = profiles;
 
   FirebaseAuth? _authInstance;
   UserProfileService? _profileService;
