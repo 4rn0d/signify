@@ -5,6 +5,7 @@ import 'package:camera_macos/camera_macos.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../services/audio_settings_service.dart';
 import '../services/auth_service.dart';
 import '../services/capture_cleanup.dart';
 import '../services/learning_service.dart';
@@ -20,6 +21,7 @@ class EndlessPracticePage extends StatefulWidget {
     this.practiceTitle = 'ENDLESS PRACTICE',
     this.walkthroughTargetKey,
     this.autoStartCamera = false,
+    this.soundSettings,
     super.key,
   }) : assert(letters == null || letters.length > 0);
 
@@ -27,6 +29,7 @@ class EndlessPracticePage extends StatefulWidget {
   final String practiceTitle;
   final GlobalKey? walkthroughTargetKey;
   final bool autoStartCamera;
+  final SoundSettingsController? soundSettings;
 
   @override
   State<EndlessPracticePage> createState() => _EndlessPracticePageState();
@@ -60,8 +63,15 @@ class _EndlessPracticePageState extends State<EndlessPracticePage>
   static const _recognitionInterval = Duration(milliseconds: 400);
 
   String get _currentLetter => _letters[_currentLetterIndex];
+  SoundSettingsController get _soundSettings =>
+      widget.soundSettings ?? AudioSettingsService.instance;
 
   void _onSignChecked(bool signCompleted) {
+    unawaited(
+      _soundSettings.playSoundEffect(
+        signCompleted ? SoundEffect.success : SoundEffect.mistake,
+      ),
+    );
     unawaited(_recordLetterAttempt(signCompleted));
     if (!signCompleted) {
       setState(() {
