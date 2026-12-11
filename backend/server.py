@@ -56,6 +56,35 @@ TOP_WORDS = 5
 # plus de 70% des images ne donne pas une sequence exploitable.
 MIN_PERSON_RATIO = 0.3
 MIN_FRAMES = 8
+# Le detecteur de personne pese ~40 des ~62 ms d une frame. Une personne
+# assise devant sa camera ne bouge guere en 4 s : on ne le relance qu une
+# frame traitee sur DETECT_EVERY et on reutilise sa boite entre deux. 1 =
+# detecteur sur chaque frame, exactement comme l extraction d entrainement.
+DETECT_EVERY = max(1, int(os.environ.get("SIGNIFY_DETECT_EVERY", "3")))
+
+
+class SparseDetector:
+    """Le detecteur de rtmlib, relance une frame sur `every`.
+
+    Entre deux detections, la derniere boite est rendue telle quelle : le
+    modele de pose recadre donc sur la personne comme avant, a quelques
+    pixels pres. Sans personne en cache, on redetecte a chaque frame.
+    """
+
+    def __init__(self, detector, every):
+        self.detector = detector
+        self.session = detector.session      # lu pour la description
+        self.every = every
+        self.reset()
+
+    def reset(self):
+        self.bboxes, self.since = None, 0
+
+    def __call__(self, image):
+        if self.bboxes is None or len(self.bboxes) == 0 or self.since >= self.every:
+            self.bboxes, self.since = self.detector(image), 0
+        self.since += 1
+        return self.bboxes
 
 
 class LetterRecognizer:
@@ -140,42 +169,76 @@ class WordRecognizer:
                   ("raw_features", "gate", "gate_inside", "gate_conflict",
                    "gate_soft", "extraction_threshold")})
         detector = self.source.model.det_model.session.get_providers()[0]
+        self.detector = SparseDetector(self.source.model.det_model, DETECT_EVERY)
+        self.source.model.det_model = self.detector
         expected = (self.meta.get("expected_accuracy") or {}).get("mean")
         self.description = (f"{self.meta['num_classes']} signes, precision attendue "
-                            f"{expected}, pose {self.source.provider}, detecteur {detector}")
+                            f"{expected}, pose {self.source.provider}, detecteur {detector} "
+                            f"(1 frame sur {DETECT_EVERY})")
         self.lock = threading.Lock()
 
-    def recognize(self, video_path):
+    def _stamps(self, video_path):
+        """Les horodatages de toutes les frames, sans les convertir en images."""
         capture = cv2.VideoCapture(video_path)
         if not capture.isOpened():
             return None
-        fps = capture.get(cv2.CAP_PROP_FPS)
-        samples, people, index = [], 0, 0
-        started = time.perf_counter()
         try:
-            with self.lock:
-                while True:
-                    ok, frame = capture.read()
-                    if not ok:
-                        break
-                    stamp = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
-                    if stamp <= 0.0 and index > 0 and fps > 0:
-                        stamp = index / fps
-                    vector, _, person = self.source.process(frame)
-                    samples.append((stamp, vector))
-                    people += bool(person)
-                    index += 1
+            fps = capture.get(cv2.CAP_PROP_FPS)
+            stamps = []
+            while capture.grab():
+                stamp = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                if stamp <= 0.0 and stamps and fps > 0:
+                    stamp = len(stamps) / fps
+                stamps.append(stamp)
+            return stamps
         finally:
             capture.release()
 
+    def recognize(self, video_path):
+        started = time.perf_counter()
+        stamps = self._stamps(video_path)
+        if stamps is None:
+            return None
+        # resample() ne garde qu une frame par point de la grille a 30 fps, et
+        # ce choix ne depend que des horodatages : on le fait AVANT la pose,
+        # pour ne traiter que ces frames-la. Meme sequence qu avant, mais une
+        # video a 60 fps coute moitie moins.
+        picks = self.demo.timebase.resample_indices(stamps).tolist()
+        needed = set(picks)
+        last = max(needed) if needed else -1
+
+        vectors, people = {}, 0
+        capture = cv2.VideoCapture(video_path)
+        try:
+            with self.lock:
+                self.detector.reset()
+                for index in range(last + 1):
+                    if index not in needed:
+                        if not capture.grab():
+                            break
+                        continue
+                    ok, frame = capture.read()
+                    if not ok:
+                        break
+                    vector, _, person = self.source.process(frame)
+                    vectors[index] = vector
+                    people += bool(person)
+        finally:
+            capture.release()
+
+        picks = [index for index in picks if index in vectors]
         result = {
-            "frames": len(samples),
-            "seconds": round(samples[-1][0] - samples[0][0], 2) if samples else 0.0,
-            "person": bool(samples) and people / len(samples) >= MIN_PERSON_RATIO,
+            "frames": len(stamps),
+            "processed": len(vectors),
+            "seconds": round(stamps[-1] - stamps[0], 2) if stamps else 0.0,
+            "person": bool(vectors) and people / len(vectors) >= MIN_PERSON_RATIO,
         }
-        if len(samples) < MIN_FRAMES or not result["person"]:
+        if len(stamps) < MIN_FRAMES or not result["person"]:
+            result["processing_seconds"] = round(time.perf_counter() - started, 2)
             return result
-        top = self.demo.classify(self.predict, samples, self.classes, self.centred)
+        sequence = np.array([vectors[index] for index in picks], dtype=np.float32)
+        top = self.demo.classify_sequence(self.predict, sequence, self.classes,
+                                          self.centred)
         result["word"], result["confidence"] = top[0][0], round(top[0][1], 4)
         result["top"] = [[word, round(score, 4)] for word, score in top[:TOP_WORDS]]
         result["processing_seconds"] = round(time.perf_counter() - started, 2)

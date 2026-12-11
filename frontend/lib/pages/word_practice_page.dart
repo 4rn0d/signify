@@ -266,7 +266,16 @@ class _WordPracticePageState extends State<WordPracticePage>
 
     setState(() => _phase = _Phase.analyzing);
     try {
+      final roundTrip = Stopwatch()..start();
       final prediction = await _recognizer.recognize(video);
+      if (kDebugMode) {
+        debugPrint(
+          '[word timing] upload+server ${roundTrip.elapsedMilliseconds} ms '
+          '(${(video.length / 1e6).toStringAsFixed(2)} MB, '
+          '${prediction.frames} frames, server processing '
+          '${prediction.processingSeconds ?? '-'} s)',
+        );
+      }
       if (!mounted || attempt != _attempt) return;
       final correct = prediction.personFound && _word.matches(prediction.gloss);
       unawaited(
@@ -296,15 +305,27 @@ class _WordPracticePageState extends State<WordPracticePage>
 
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) return null;
+    final timer = Stopwatch()..start();
     await controller.startVideoRecording();
+    final started = timer.elapsedMilliseconds;
     _recordProgress.forward(from: 0);
     await Future<void>.delayed(WordRecognizer.recordDuration);
     // Stop even if the attempt was abandoned meanwhile, unless the camera was
     // closed, which already ended the recording.
     if (!controller.value.isRecordingVideo) return null;
+    timer.reset();
     final file = await controller.stopVideoRecording();
+    final stopped = timer.elapsedMilliseconds;
     try {
-      return attempt == _attempt ? await file.readAsBytes() : null;
+      timer.reset();
+      final bytes = attempt == _attempt ? await file.readAsBytes() : null;
+      if (kDebugMode) {
+        debugPrint(
+          '[word timing] start recording $started ms, stop $stopped ms, '
+          'read file ${timer.elapsedMilliseconds} ms',
+        );
+      }
+      return bytes;
     } finally {
       unawaited(deleteCapture(file.path));
     }
