@@ -39,19 +39,18 @@ class SignPrompt extends StatelessWidget {
             children: [
               Text(
                 letter,
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineMedium
-                    ?.copyWith(color: letterColor, fontWeight: FontWeight.w900),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  color: letterColor,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
               const SizedBox(width: 12),
               Flexible(
                 child: Text(
                   prompt,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyLarge
-                      ?.copyWith(fontWeight: FontWeight.w600),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               const SizedBox(width: 8),

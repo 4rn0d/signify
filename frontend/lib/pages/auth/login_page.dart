@@ -73,9 +73,11 @@ class _LoginPageState extends State<LoginPage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Connexion',
-                        style: Theme.of(context).textTheme.headlineMedium,
-                        textAlign: TextAlign.center),
+                    Text(
+                      'Connexion',
+                      style: Theme.of(context).textTheme.headlineMedium,
+                      textAlign: TextAlign.center,
+                    ),
                     const SizedBox(height: 24),
                     TextFormField(
                       controller: _emailCtrl,
@@ -102,9 +104,12 @@ class _LoginPageState extends State<LoginPage> {
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: 12),
-                      Text(_error!,
-                          style: TextStyle(
-                              color: Theme.of(context).colorScheme.error)),
+                      Text(
+                        _error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
                     ],
                     const SizedBox(height: 20),
                     FilledButton(
@@ -113,7 +118,8 @@ class _LoginPageState extends State<LoginPage> {
                           ? const SizedBox(
                               height: 20,
                               width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2))
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
                           : const Text('Se connecter'),
                     ),
                     TextButton(
@@ -123,9 +129,7 @@ class _LoginPageState extends State<LoginPage> {
                     TextButton(
                       onPressed: withUiPop(
                         () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const SignUpPage(),
-                          ),
+                          MaterialPageRoute(builder: (_) => const SignUpPage()),
                         ),
                       ),
                       child: const Text("Pas de compte ? S'inscrire"),

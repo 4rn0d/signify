@@ -209,17 +209,17 @@ class MenuGame extends FlameGame with DragCallbacks {
 
     // Swiping right reveals the room to the left, like a horizontal pager.
     final targetXDirection = swipeDeltaX > 0 ? -1 : 1;
-    final candidates = _roomPositions.entries.where((entry) {
-      final dx = entry.value.x - currentPosition.x;
-      return entry.key != _currentRoom &&
-          entry.key != _kitchenRoom &&
-          dx * targetXDirection > 0;
-    }).toList()
-      ..sort((a, b) {
-        final distanceA = (a.value.x - currentPosition.x).abs();
-        final distanceB = (b.value.x - currentPosition.x).abs();
-        return distanceA.compareTo(distanceB);
-      });
+    final candidates =
+        _roomPositions.entries.where((entry) {
+          final dx = entry.value.x - currentPosition.x;
+          return entry.key != _currentRoom &&
+              entry.key != _kitchenRoom &&
+              dx * targetXDirection > 0;
+        }).toList()..sort((a, b) {
+          final distanceA = (a.value.x - currentPosition.x).abs();
+          final distanceB = (b.value.x - currentPosition.x).abs();
+          return distanceA.compareTo(distanceB);
+        });
 
     if (candidates.isEmpty) return;
     _moveToRoom(candidates.first.key);

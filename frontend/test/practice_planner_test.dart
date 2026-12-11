@@ -87,6 +87,28 @@ void main() {
     }
   });
 
+  test('a maxed letter gets word spelling until it passes the final test', () {
+    final planner = PracticePlanner(
+      letters: [_mastery('A', _threshold), _mastery('B', 0)],
+      masteryThreshold: _threshold,
+      masterySpelledWords: 2,
+      hasSpellingWords: true,
+      spellableLetterIds: const {'A'},
+      random: Random(1),
+    );
+    expect(planner.awaitsSpellingTest('A'), isTrue);
+    for (var i = 0; i < 50; i++) {
+      final question = planner.next();
+      if (question.letter.id == 'A') {
+        expect(question.type, PracticeExerciseType.wordSpelling);
+      }
+    }
+    planner.recordSpelledWord(['A', 'A', 'B']);
+    expect(planner.wordsSpelledOf('A'), 1);
+    planner.recordSpelledWord(['A']);
+    expect(planner.awaitsSpellingTest('A'), isFalse);
+  });
+
   test('results move a letter between stages during the session', () {
     final planner = PracticePlanner(
       letters: [_mastery('A', 2)],

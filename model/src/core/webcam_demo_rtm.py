@@ -508,14 +508,27 @@ def model_input(samples, centred=False):
     completees en repetant les bords. Sinon, l ancien comportement : les 80
     frames du milieu, pour les modeles entraines ainsi.
     """
-    sequence = resample(samples)
+    return sequence_input(resample(samples), centred)
+
+
+def sequence_input(sequence, centred=False):
+    """model_input, pour une sequence DEJA ramenee a 30 fps par resample().
+
+    Le serveur l appelle directement : il choisit les frames de la grille
+    (timebase.resample_indices) AVANT d en calculer les features, pour ne pas
+    traiter celles que resample() jetterait.
+    """
     if centred:
         return sequence[timebase.window_indices(sequence)]
     return pad_sequence(np.asarray(sequence, dtype=np.float32))
 
 
 def classify(predict, samples, classes, centred=False):
-    padded = model_input(samples, centred)
+    return classify_sequence(predict, resample(samples), classes, centred)
+
+
+def classify_sequence(predict, sequence, classes, centred=False):
+    padded = sequence_input(sequence, centred)
     probabilities = predict(padded)
     order = np.argsort(probabilities)[::-1][:TOP_K]
     return [(classes[i], float(probabilities[i])) for i in order]

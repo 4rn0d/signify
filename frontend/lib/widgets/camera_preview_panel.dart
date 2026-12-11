@@ -31,35 +31,35 @@ class CameraPreviewPanel extends StatelessWidget {
     final preview = switch (true) {
       _ when isBlank => const SizedBox.shrink(),
       _ when error != null => _CameraStatus(
-          icon: Icons.videocam_off_outlined,
-          message: error!,
-        ),
+        icon: Icons.videocam_off_outlined,
+        message: error!,
+      ),
       _ when isLoading => const _CameraStatus(
-          icon: Icons.videocam_outlined,
-          message: 'Opening camera…',
-          showProgress: true,
-        ),
+        icon: Icons.videocam_outlined,
+        message: 'Opening camera…',
+        showProgress: true,
+      ),
       _ when isMacOS => CameraMacOSView(
-          cameraMode: macOSMode,
-          enableAudio: false,
-          fit: BoxFit.cover,
-          onCameraInizialized: onMacOSCameraInitialized,
-          onCameraLoading: (error) => _CameraStatus(
-            icon: Icons.videocam_off_outlined,
-            message: error == null
-                ? 'Requesting camera access…'
-                : 'Could not open the camera: $error',
-            showProgress: error == null,
-          ),
+        cameraMode: macOSMode,
+        enableAudio: false,
+        fit: BoxFit.cover,
+        onCameraInizialized: onMacOSCameraInitialized,
+        onCameraLoading: (error) => _CameraStatus(
+          icon: Icons.videocam_off_outlined,
+          message: error == null
+              ? 'Requesting camera access…'
+              : 'Could not open the camera: $error',
+          showProgress: error == null,
         ),
+      ),
       _ when controller?.value.isInitialized == true => CameraPreview(
-          controller!,
-        ),
+        controller!,
+      ),
       _ => const _CameraStatus(
-          icon: Icons.videocam_outlined,
-          message: 'Opening camera…',
-          showProgress: true,
-        ),
+        icon: Icons.videocam_outlined,
+        message: 'Opening camera…',
+        showProgress: true,
+      ),
     };
 
     return Center(
@@ -76,11 +76,7 @@ class CameraPreviewPanel extends StatelessWidget {
                 children: [
                   Center(child: preview),
                   if (topRightAction != null)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: topRightAction!,
-                    ),
+                    Positioned(top: 8, right: 8, child: topRightAction!),
                 ],
               ),
             ),

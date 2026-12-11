@@ -28,7 +28,8 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void initState() {
     super.initState();
-    _authStatus = widget.authStatus ??
+    _authStatus =
+        widget.authStatus ??
         AuthService().authStateChanges.map((user) => user != null);
   }
 

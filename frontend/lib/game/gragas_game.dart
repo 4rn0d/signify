@@ -10,31 +10,30 @@ enum GragasAnimation { idle, walk, rollBarrel, drinkBarrel, dash, throwBarrel }
 
 extension on GragasAnimation {
   int get row => switch (this) {
-        GragasAnimation.idle => 0,
-        GragasAnimation.walk => 1,
-        GragasAnimation.rollBarrel => 2,
-        GragasAnimation.drinkBarrel => 3,
-        GragasAnimation.dash => 4,
-        GragasAnimation.throwBarrel => 5,
-      };
+    GragasAnimation.idle => 0,
+    GragasAnimation.walk => 1,
+    GragasAnimation.rollBarrel => 2,
+    GragasAnimation.drinkBarrel => 3,
+    GragasAnimation.dash => 4,
+    GragasAnimation.throwBarrel => 5,
+  };
 
   int get frameCount => switch (this) {
-        GragasAnimation.idle => 12,
-        GragasAnimation.walk => 8,
-        GragasAnimation.rollBarrel => 14,
-        GragasAnimation.drinkBarrel => 25,
-        GragasAnimation.dash => 14,
-        GragasAnimation.throwBarrel => 18,
-      };
+    GragasAnimation.idle => 12,
+    GragasAnimation.walk => 8,
+    GragasAnimation.rollBarrel => 14,
+    GragasAnimation.drinkBarrel => 25,
+    GragasAnimation.dash => 14,
+    GragasAnimation.throwBarrel => 18,
+  };
 
   bool get loops => switch (this) {
-        GragasAnimation.idle || GragasAnimation.walk => true,
-        GragasAnimation.rollBarrel ||
-        GragasAnimation.dash ||
-        GragasAnimation.drinkBarrel ||
-        GragasAnimation.throwBarrel =>
-          false,
-      };
+    GragasAnimation.idle || GragasAnimation.walk => true,
+    GragasAnimation.rollBarrel ||
+    GragasAnimation.dash ||
+    GragasAnimation.drinkBarrel ||
+    GragasAnimation.throwBarrel => false,
+  };
 }
 
 Future<Map<GragasAnimation, SpriteAnimation>> loadGragasAnimations(
@@ -59,7 +58,7 @@ Future<Map<GragasAnimation, SpriteAnimation>> loadGragasAnimations(
 
 class GragasGame extends FlameGame {
   GragasGame({GragasAnimation animation = GragasAnimation.idle})
-      : _currentAnimation = animation;
+    : _currentAnimation = animation;
 
   GragasAnimation _currentAnimation;
   SpriteAnimationGroupComponent<GragasAnimation>? _gragas;

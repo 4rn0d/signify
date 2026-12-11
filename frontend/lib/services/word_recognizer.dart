@@ -14,6 +14,8 @@ class WordPrediction {
     this.gloss,
     this.confidence = 0,
     this.top = const [],
+    this.frames,
+    this.processingSeconds,
   });
 
   /// False when nobody was visible in most of the video: the server then
@@ -26,6 +28,10 @@ class WordPrediction {
 
   /// Up to 5 (gloss, probability) pairs, most likely first.
   final List<(String, double)> top;
+
+  /// Frames the server decoded, and its own processing time (debug info).
+  final int? frames;
+  final double? processingSeconds;
 
   factory WordPrediction.fromJson(Map<String, dynamic> json) {
     final gloss = json['word'];
@@ -44,6 +50,8 @@ class WordPrediction {
                   (entry[0] as String, (entry[1] as num).toDouble()),
             ]
           : const [],
+      frames: (json['frames'] as num?)?.toInt(),
+      processingSeconds: (json['processing_seconds'] as num?)?.toDouble(),
     );
   }
 }

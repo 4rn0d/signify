@@ -229,7 +229,9 @@ void main() {
       final row = find.byKey(ValueKey('letter-progress-$character'));
       expect(row, findsOneWidget);
       final summary = tester
-          .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
+          .widgetList<Text>(
+            find.descendant(of: row, matching: find.byType(Text)),
+          )
           .map((text) => text.data)
           .toList();
       final attempts = int.parse(

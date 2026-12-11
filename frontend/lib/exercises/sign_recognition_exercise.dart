@@ -17,12 +17,19 @@ class SignRecognitionExercise extends Exercise {
     required this.onResult,
     this.resetToken = 0,
     this.companion,
+    this.onLetterSigned,
     super.key,
   });
 
+  /// The letter to sign. Ignored when [onLetterSigned] is set.
   final String targetLetter;
   final ValueChanged<bool> onResult;
   final Object resetToken;
+
+  /// Free signing: instead of checking [targetLetter], report every letter
+  /// the learner signs clearly, and keep the camera running. A letter is
+  /// reported once; the same letter again needs the hand to change first.
+  final ValueChanged<String>? onLetterSigned;
 
   /// Shown beside the camera preview when there is room (e.g. Gragas).
   final Widget? companion;
@@ -39,6 +46,7 @@ class SignRecognitionExercise extends Exercise {
     onResult: onResult,
     resetToken: resetToken,
     companion: companion,
+    onLetterSigned: onLetterSigned,
   );
 }
 
@@ -48,12 +56,14 @@ class _SignRecognitionCamera extends StatefulWidget {
     required this.onResult,
     required this.resetToken,
     required this.companion,
+    required this.onLetterSigned,
   });
 
   final String targetLetter;
   final ValueChanged<bool> onResult;
   final Object resetToken;
   final Widget? companion;
+  final ValueChanged<String>? onLetterSigned;
 
   @override
   State<_SignRecognitionCamera> createState() => _SignRecognitionCameraState();
@@ -75,6 +85,15 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
   String? _lastServerError;
 
   static const _framesToValidate = 3;
+
+  /// Free signing: frames without the last reported letter before that
+  /// letter can be reported again (so a held sign isn't typed twice, and a
+  /// one-frame flicker doesn't count as letting go).
+  static const _framesToRelease = 2;
+
+  String? _candidate;
+  String? _reported;
+  int _releaseFrames = 0;
   static const _minConfidence = 0.8;
   static const _recognitionInterval = Duration(milliseconds: 400);
 
@@ -96,6 +115,9 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
         widget.resetToken != oldWidget.resetToken) {
       _resultSubmitted = false;
       _matchStreak = 0;
+      _candidate = null;
+      _reported = null;
+      _releaseFrames = 0;
       _recognitionStatus = null;
       if (_cameraEnabled) _startRecognition();
     }
@@ -240,6 +262,11 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
       if (!mounted || !_cameraEnabled || _resultSubmitted) return;
 
       _lastServerError = null;
+      final onLetterSigned = widget.onLetterSigned;
+      if (onLetterSigned != null) {
+        _onFreeSigning(prediction, onLetterSigned);
+        return;
+      }
       final matched =
           prediction.letter == _targetLetter &&
           prediction.confidence >= _minConfidence;
@@ -270,6 +297,39 @@ class _SignRecognitionCameraState extends State<_SignRecognitionCamera>
       // The camera was busy or closing; the next tick tries again.
     } finally {
       _recognizing = false;
+    }
+  }
+
+  void _onFreeSigning(
+    LetterPrediction prediction,
+    ValueChanged<String> onLetterSigned,
+  ) {
+    final letter = prediction.letter?.trim().toUpperCase();
+    final seen =
+        prediction.handFound &&
+            letter != null &&
+            letter.isNotEmpty &&
+            prediction.confidence >= _minConfidence
+        ? letter
+        : null;
+
+    if (_reported != null) {
+      _releaseFrames = seen == _reported ? 0 : _releaseFrames + 1;
+      if (_releaseFrames >= _framesToRelease) _reported = null;
+    }
+    final streak = seen != null && seen == _candidate
+        ? _matchStreak + 1
+        : (seen == null ? 0 : 1);
+    setState(() {
+      _recognitionStatus = prediction.describe();
+      _candidate = seen;
+      _matchStreak = streak;
+    });
+    if (seen != null && seen != _reported && streak >= _framesToValidate) {
+      _reported = seen;
+      _releaseFrames = 0;
+      _matchStreak = 0;
+      onLetterSigned(seen);
     }
   }
 

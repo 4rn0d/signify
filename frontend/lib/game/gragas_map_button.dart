@@ -14,10 +14,10 @@ class GragasMapButton extends SpriteAnimationGroupComponent<GragasAnimation>
     required this.label,
     required this.onPressed,
   }) : super(
-          size: Vector2.all(48),
-          anchor: Anchor.center,
-          current: GragasAnimation.idle,
-        ) {
+         size: Vector2.all(48),
+         anchor: Anchor.center,
+         current: GragasAnimation.idle,
+       ) {
     // Render like the tilemap: crisp nearest-neighbour pixels, no smoothing.
     paint
       ..isAntiAlias = false
@@ -54,10 +54,7 @@ class GragasMapButton extends SpriteAnimationGroupComponent<GragasAnimation>
     if (_hovered || walkthroughHighlighted) {
       final path = Path()
         ..addRRect(
-          RRect.fromRectAndRadius(
-            size.toRect(),
-            const Radius.circular(8),
-          ),
+          RRect.fromRectAndRadius(size.toRect(), const Radius.circular(8)),
         );
       renderTavernHoverGlow(
         canvas,

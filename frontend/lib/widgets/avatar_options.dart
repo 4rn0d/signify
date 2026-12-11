@@ -31,7 +31,7 @@ const avatarOptions = <AvatarOption>[
 /// The option for [iconId], or the first one if it is null or unknown.
 AvatarOption avatarOptionFor(String? iconId) {
   return avatarOptions.firstWhere(
-        (option) => option.id == iconId,
+    (option) => option.id == iconId,
     orElse: () => avatarOptions.first,
   );
 }

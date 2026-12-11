@@ -42,7 +42,8 @@ class ActivityRecord {
     var isCorrect = data['isCorrect'];
     if (isCorrect is! bool) {
       final results = data['letterResults'];
-      isCorrect = results is List &&
+      isCorrect =
+          results is List &&
           results.isNotEmpty &&
           results.every((r) => r is Map && r['isCorrect'] == true);
     }
@@ -91,6 +92,7 @@ class ProfileStats {
     required Iterable<ActivityRecord> activity,
     required Iterable<LetterProgress> progress,
     required int masteryThreshold,
+    int masterySpelledWords = LearningConfig.defaultMasterySpelledWords,
     required DateTime now,
   }) {
     final records = activity.toList();
@@ -128,7 +130,12 @@ class ProfileStats {
       currentStreak: current,
       longestStreak: longest,
       signsLearned: progress
-          .where((letter) => letter.masteryScore >= masteryThreshold)
+          .where(
+            (letter) => letter.isMastered(
+              masteryThreshold: masteryThreshold,
+              masterySpelledWords: masterySpelledWords,
+            ),
+          )
           .length,
       exercisesCompleted: records.length,
       quizAccuracy: records.isEmpty ? null : correct / records.length,
@@ -179,7 +186,7 @@ class LeaderboardEntry {
 
 class ProfileStatsService {
   ProfileStatsService({FirebaseFirestore? firestore})
-      : _firestoreOverride = firestore;
+    : _firestoreOverride = firestore;
 
   /// XP to go from level 1 to 2. A full practice session gives ~100 XP.
   static const int baseLevelXp = 250;
@@ -247,9 +254,9 @@ class ProfileStatsService {
 
   /// Live current streak, recomputed whenever an attempt is recorded.
   Stream<int> watchCurrentStreak(String uid) {
-    return _attempts(uid)
-        .snapshots()
-        .map((snapshot) => _activityStats(snapshot).currentStreak);
+    return _attempts(
+      uid,
+    ).snapshots().map((snapshot) => _activityStats(snapshot).currentStreak);
   }
 
   Future<ProfileStats> loadStats(String uid) async {
@@ -267,12 +274,14 @@ class ProfileStatsService {
       throw StateError('Firestore document learningConfig/default is missing.');
     }
 
+    final learningConfig = LearningConfig.fromMap(configData);
     return ProfileStats.compute(
       activity: attempts.docs
           .map((doc) => ActivityRecord.fromMap(doc.data()))
           .whereType<ActivityRecord>(),
       progress: progress.docs.map((doc) => LetterProgress.fromMap(doc.data())),
-      masteryThreshold: LearningConfig.fromMap(configData).masteryThreshold,
+      masteryThreshold: learningConfig.masteryThreshold,
+      masterySpelledWords: learningConfig.masterySpelledWords,
       now: DateTime.now(),
     );
   }
@@ -293,8 +302,10 @@ class ProfileStatsService {
   }) async {
     final users = _firestore.collection('users');
 
-    final snapshot =
-    await users.orderBy('exp', descending: true).limit(limit).get();
+    final snapshot = await users
+        .orderBy('exp', descending: true)
+        .limit(limit)
+        .get();
 
     final entries = <LeaderboardEntry>[];
     for (final doc in snapshot.docs) {

@@ -10,9 +10,7 @@ Future<void> _openWordsTab(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('the cookbook has a Letters tab and a Words tab', (
-    tester,
-  ) async {
+  testWidgets('the cookbook has a Letters tab and a Words tab', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: AlphabetLibraryPage()));
 
     expect(find.text('Letters'), findsOneWidget);

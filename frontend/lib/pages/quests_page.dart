@@ -156,9 +156,11 @@ class _QuestsPageState extends State<QuestsPage> with WidgetsBindingObserver {
                                 subtitle:
                                     'A fresh set of challenges every day.',
                               ),
-                              for (var index = 0;
-                                  index < board.dailyQuests.length;
-                                  index++)
+                              for (
+                                var index = 0;
+                                index < board.dailyQuests.length;
+                                index++
+                              )
                                 _QuestCard(
                                   key: index == 0
                                       ? widget.walkthroughTargetKey
