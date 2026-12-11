@@ -11,18 +11,14 @@ import 'package:frontend/game/map_action_hotspot.dart';
 
 String sanitizeMenuTmx(String tmx) {
   // Flame.Images already prefixes paths with assets/images/.
-  final normalizedImagePaths = tmx.replaceAll(
-    'source="../images/',
-    'source="',
-  );
-  return normalizedImagePaths.replaceAllMapped(
-    RegExp(r'<tileset\b[^>]*>'),
-    (match) {
-      final tileset = match[0]!;
-      if (!RegExp(r'\bcolumns="0"').hasMatch(tileset)) return tileset;
-      return tileset.replaceAll(RegExp(r'\s+tilecount="\d+"'), '');
-    },
-  );
+  final normalizedImagePaths = tmx.replaceAll('source="../images/', 'source="');
+  return normalizedImagePaths.replaceAllMapped(RegExp(r'<tileset\b[^>]*>'), (
+    match,
+  ) {
+    final tileset = match[0]!;
+    if (!RegExp(r'\bcolumns="0"').hasMatch(tileset)) return tileset;
+    return tileset.replaceAll(RegExp(r'\s+tilecount="\d+"'), '');
+  });
 }
 
 class Menu extends World {
@@ -82,8 +78,7 @@ class Menu extends World {
         ..filterQuality = FilterQuality.none,
     );
     add(await _bakeMap(tileMap));
-    final positionsLayer =
-        tileMap.map.layerByName('Positions') as ObjectGroup;
+    final positionsLayer = tileMap.map.layerByName('Positions') as ObjectGroup;
     final roomPositions = {
       for (final object in positionsLayer.objects)
         if (object.isPoint) object.name: Vector2(object.x, object.y),
@@ -93,8 +88,7 @@ class Menu extends World {
     }
     onRoomPositionsLoaded(roomPositions);
 
-    final buttonLayer =
-        tileMap.map.layerByName('MenuButtons') as ObjectGroup;
+    final buttonLayer = tileMap.map.layerByName('MenuButtons') as ObjectGroup;
     final gragasObject = buttonLayer.objects.singleWhere(
       (object) => object.name == 'gragas_button',
     );

@@ -7,8 +7,9 @@ import 'package:frontend/theme/app_theme.dart';
 Rect? visibleLocalRect(PositionComponent component) {
   final camera = CameraComponent.currentCamera;
   if (camera == null) return null;
-  return camera.visibleWorldRect
-      .shift(-component.absoluteTopLeftPosition.toOffset());
+  return camera.visibleWorldRect.shift(
+    -component.absoluteTopLeftPosition.toOffset(),
+  );
 }
 
 void renderTavernHoverGlow(
@@ -59,7 +60,8 @@ void renderTavernHoverGlow(
   );
   // When the label would sit outside the camera view, place it below the
   // zone instead, with the same gap and still centred horizontally.
-  final aboveIsVisible = visibleRect == null ||
+  final aboveIsVisible =
+      visibleRect == null ||
       (visibleRect.top <= aboveRect.top &&
           visibleRect.left <= aboveRect.left &&
           visibleRect.right >= aboveRect.right);
@@ -82,10 +84,7 @@ void renderTavernHoverGlow(
     4,
     true,
   );
-  canvas.drawRRect(
-    labelShape,
-    Paint()..color = TavernPalette.parchment,
-  );
+  canvas.drawRRect(labelShape, Paint()..color = TavernPalette.parchment);
   canvas.drawRRect(
     labelShape,
     Paint()
@@ -93,8 +92,5 @@ void renderTavernHoverGlow(
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5,
   );
-  textPainter.paint(
-    canvas,
-    Offset(labelRect.left + 7, labelRect.top + 2),
-  );
+  textPainter.paint(canvas, Offset(labelRect.left + 7, labelRect.top + 2));
 }

@@ -41,9 +41,8 @@ class _FocusedPracticeLoaderPageState extends State<FocusedPracticeLoaderPage> {
     LearningService service,
     String uid,
   ) async {
-    final blockFuture = service.generateLearningBlock(uid, language: 'ASL');
-    final wordsFuture = service.eligibleWords(uid, language: 'ASL');
-    return (block: await blockFuture, words: await wordsFuture);
+    final block = await service.generateLearningBlock(uid, language: 'ASL');
+    return (block: block, words: block.spellingWords);
   }
 
   @override
@@ -78,6 +77,7 @@ class _FocusedPracticeLoaderPageState extends State<FocusedPracticeLoaderPage> {
           letters: block.letters,
           masteryThreshold: block.masteryThreshold,
           masterySpelledWords: block.masterySpelledWords,
+          wordsSpelledByLetterId: block.wordsSpelledByLetterId,
           words: data.words,
           learningService: widget.learningService,
           walkthroughTargetKey: widget.walkthroughTargetKey,

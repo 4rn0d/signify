@@ -93,6 +93,7 @@ void main() {
       masteryThreshold: _threshold,
       masterySpelledWords: 2,
       hasSpellingWords: true,
+      spellableLetterIds: const {'A'},
       random: Random(1),
     );
     expect(planner.awaitsSpellingTest('A'), isTrue);

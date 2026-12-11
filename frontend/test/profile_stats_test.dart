@@ -5,14 +5,13 @@ import 'package:frontend/services/profile_stats_service.dart';
 ActivityRecord _at(DateTime time, {bool correct = true, int xp = 10}) =>
     ActivityRecord(createdAt: time, isCorrect: correct, xpEarned: xp);
 
-LetterProgress _progress(int score, {int wordsSpelled = 2}) =>
-    LetterProgress(
-      masteryScore: score,
-      totalAttempts: score,
-      correctAttempts: score,
-      incorrectAttempts: 0,
-      wordsSpelled: wordsSpelled,
-    );
+LetterProgress _progress(int score, {int wordsSpelled = 2}) => LetterProgress(
+  masteryScore: score,
+  totalAttempts: score,
+  correctAttempts: score,
+  incorrectAttempts: 0,
+  wordsSpelled: wordsSpelled,
+);
 
 void main() {
   // Wednesday 2026-11-25 at noon.

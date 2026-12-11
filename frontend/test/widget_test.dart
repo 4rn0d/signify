@@ -27,12 +27,12 @@ void main() {
     WidgetTester tester,
   ) async {
     Widget avatar(GragasAnimation animation) => MaterialApp(
-          home: SizedBox(
-            width: 320,
-            height: 320,
-            child: GragasAvatar(animation: animation),
-          ),
-        );
+      home: SizedBox(
+        width: 320,
+        height: 320,
+        child: GragasAvatar(animation: animation),
+      ),
+    );
 
     await tester.pumpWidget(avatar(GragasAnimation.idle));
     await tester.pump(const Duration(milliseconds: 100));
@@ -52,9 +52,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(
-      SignifyApp(authStatus: Stream<bool>.value(true)),
-    );
+    await tester.pumpWidget(SignifyApp(authStatus: Stream<bool>.value(true)));
     await tester.pumpAndSettle();
 
     expect(find.text('Signify'), findsOneWidget);

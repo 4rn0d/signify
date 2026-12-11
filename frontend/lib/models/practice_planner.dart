@@ -38,6 +38,8 @@ class PracticePlanner {
     required this.masteryThreshold,
     this.masterySpelledWords = LearningConfig.defaultMasterySpelledWords,
     this.hasSpellingWords = false,
+    this.spellableLetterIds = const {},
+    Map<String, int> wordsSpelledByLetterId = const {},
     Random? random,
   }) : assert(letters.isNotEmpty),
        assert(masteryThreshold > 0),
@@ -46,6 +48,7 @@ class PracticePlanner {
          for (final item in letters) item.letter.id: item.progress.masteryScore,
        },
        _wordsSpelled = {
+         ...wordsSpelledByLetterId,
          for (final item in letters) item.letter.id: item.progress.wordsSpelled,
        },
        _random = random ?? Random();
@@ -54,6 +57,10 @@ class PracticePlanner {
   final int masteryThreshold;
   final int masterySpelledWords;
   final bool hasSpellingWords;
+
+  /// Letters that appear in at least one spellable word: only those can
+  /// take the word-spelling final test.
+  final Set<String> spellableLetterIds;
   final Map<String, int> _scores;
   final Map<String, int> _wordsSpelled;
   final Random _random;
@@ -89,8 +96,10 @@ class PracticePlanner {
 
   int wordsSpelledOf(String letterId) => _wordsSpelled[letterId] ?? 0;
 
-  /// Score is maxed but the word-spelling final test isn't passed yet.
+  /// Score is maxed but the word-spelling final test isn't passed yet, and a
+  /// word containing the letter is available to take it.
   bool awaitsSpellingTest(String letterId) =>
+      spellableLetterIds.contains(letterId) &&
       scoreOf(letterId) >= masteryThreshold &&
       wordsSpelledOf(letterId) < masterySpelledWords;
 
@@ -116,8 +125,7 @@ class PracticePlanner {
   /// Counts a correctly spelled word toward each of its letters' final test.
   void recordSpelledWord(Iterable<String> letterIds) {
     for (final id in letterIds.toSet()) {
-      final count = _wordsSpelled[id];
-      if (count != null) _wordsSpelled[id] = count + 1;
+      _wordsSpelled[id] = (_wordsSpelled[id] ?? 0) + 1;
     }
   }
 
@@ -140,7 +148,7 @@ class PracticePlanner {
         masteryThreshold -
             scoreOf(letter.id) +
             1 +
-            (awaitsSpellingTest(letter.id) && hasSpellingWords ? 1 : 0),
+            (awaitsSpellingTest(letter.id) ? 1 : 0),
     ];
     var roll = _random.nextInt(weights.reduce((a, b) => a + b));
     for (var i = 0; i < pool.length; i++) {
@@ -151,7 +159,7 @@ class PracticePlanner {
   }
 
   PracticeExerciseType _pickType(LearningLetter letter) {
-    if (hasSpellingWords && awaitsSpellingTest(letter.id)) {
+    if (awaitsSpellingTest(letter.id)) {
       return PracticeExerciseType.wordSpelling;
     }
     var pool = _exercisesByStage[stageOf(letter.id)]!

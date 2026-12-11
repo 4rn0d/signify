@@ -86,9 +86,7 @@ Future<void> main() async {
             final context = navigatorKey.currentContext;
             if (context != null) {
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('No signed-in user was found.'),
-                ),
+                const SnackBar(content: Text('No signed-in user was found.')),
               );
             }
             return;

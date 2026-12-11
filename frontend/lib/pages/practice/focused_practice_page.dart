@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/exercises/exercise.dart';
 import 'package:frontend/exercises/exercise_widgets.dart';
@@ -22,6 +23,7 @@ class FocusedPracticePage extends StatefulWidget {
     required this.letters,
     required this.masteryThreshold,
     this.masterySpelledWords = LearningConfig.defaultMasterySpelledWords,
+    this.wordsSpelledByLetterId = const {},
     this.words = const [],
     this.learningService,
     this.soundSettings,
@@ -35,6 +37,10 @@ class FocusedPracticePage extends StatefulWidget {
   final List<LetterMastery> letters;
   final int masteryThreshold;
   final int masterySpelledWords;
+
+  /// Spelled-word count of every letter, to pick words that test the
+  /// letters that need it most.
+  final Map<String, int> wordsSpelledByLetterId;
   final List<LearningWord> words;
   final LearningService? learningService;
   final SoundSettingsController? soundSettings;
@@ -59,6 +65,9 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
   late final PracticePlanner _planner;
   late PracticeQuestion _current;
   LearningWord? _word;
+
+  /// Words already spelled this session, not offered again while others are.
+  final Set<String> _usedWordIds = {};
   late List<String> _choiceOptions;
   String? _selectedChoice;
   late List<String> _matchingSignLetters;
@@ -139,6 +148,8 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
         onOptionSelected: _onChoiceSelected,
       ),
       PracticeExerciseType.wordSpelling => WordSpellingExercise(
+        // A fresh session per question, even when the same word comes back.
+        key: ValueKey('word-spelling-$_questionIndex'),
         word: _currentWord.text,
         letters: _wordLetters(_currentWord),
         onResult: _onWordResult,
@@ -173,11 +184,23 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
               _wordLetters(word).length == word.letterIds.length,
         )
         .toList(growable: false);
+    if (kDebugMode) {
+      debugPrint(
+        '[spelling] page got ${widget.words.length} eligible words, '
+        '${_spellingWords.length} usable; block letters: '
+        '${widget.letters.map((e) => '${e.letter.id}=${e.progress.masteryScore}'
+            '/${e.progress.wordsSpelled}w').join(', ')}',
+      );
+    }
     _planner = PracticePlanner(
       letters: widget.letters,
       masteryThreshold: widget.masteryThreshold,
       masterySpelledWords: widget.masterySpelledWords,
+      wordsSpelledByLetterId: widget.wordsSpelledByLetterId,
       hasSpellingWords: _spellingWords.isNotEmpty,
+      spellableLetterIds: {
+        for (final word in _spellingWords) ...word.letterIds,
+      },
       random: _random,
     );
     _loadNextQuestion();
@@ -192,13 +215,35 @@ class _FocusedPracticePageState extends State<FocusedPracticePage> {
       _prepareMatching();
     }
     if (_exerciseType == PracticeExerciseType.wordSpelling) {
-      // Prefer a word that contains the letter being practiced.
-      final withLetter = _spellingWords
-          .where((word) => word.letterIds.contains(_currentLetter.id))
-          .toList();
-      final pool = withLetter.isNotEmpty ? withLetter : _spellingWords;
-      _word = pool[_random.nextInt(pool.length)];
+      _word = _pickWord();
+      _usedWordIds.add(_word!.id);
     }
+  }
+
+  /// A word containing the letter being practiced, chosen to test the
+  /// letters that still need it most: each of its letters short of
+  /// [FocusedPracticePage.masterySpelledWords] adds how many words it still
+  /// needs, so untested letters weigh most. Ties are random, and words
+  /// already spelled this session come last.
+  LearningWord _pickWord() {
+    final withLetter = _spellingWords
+        .where((word) => word.letterIds.contains(_currentLetter.id))
+        .toList();
+    final pool = withLetter.isNotEmpty ? withLetter : _spellingWords;
+    final fresh = pool
+        .where((word) => !_usedWordIds.contains(word.id))
+        .toList();
+    final candidates = fresh.isNotEmpty ? fresh : pool;
+
+    int value(LearningWord word) => word.letterIds.toSet().fold(
+      0,
+      (total, id) =>
+          total +
+          max(0, widget.masterySpelledWords - _planner.wordsSpelledOf(id)),
+    );
+    final best = candidates.map(value).reduce(max);
+    final top = candidates.where((word) => value(word) == best).toList();
+    return top[_random.nextInt(top.length)];
   }
 
   /// Mirrors a saved result in the planner so later questions adapt, and
